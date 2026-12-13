@@ -1,6 +1,7 @@
 import { prisma } from "./prisma";
 import { getFootballDataToken } from "./football-api";
 import { toParisDateTime, nextDay, seasonStartYear } from "./paris-time";
+import { isPostponedStatus } from "./match-schedule-sync-core";
 
 // Sync du calendrier Ligue 1 vers MATCH_SCHEDULE, déclenchable depuis l'admin
 // (miroir de scripts/sync-match-schedule.ts, qui reste utilisable en CLI/cron).
@@ -84,7 +85,6 @@ export async function syncMatchSchedule(seasonKey: string): Promise<ScheduleSync
     console.log(`[syncMatchSchedule] ${purged} ligne(s) TheSportsDB tronquée(s) purgée(s) pour ${seasonKey}.`);
   }
 
-  const today = new Date().toISOString().slice(0, 10);
   const daysSeen = new Set<number>();
   let synced = 0;
 
@@ -115,9 +115,7 @@ export async function syncMatchSchedule(seasonKey: string): Promise<ScheduleSync
       continue;
     }
 
-    const status = (m.status ?? "").toUpperCase();
-    const isPostponed =
-      status === "POSTPONED" || status === "SUSPENDED" || (homeScore === null && local.date < today) ? 1 : 0;
+    const isPostponed = isPostponedStatus(m.status);
 
     await prisma.$executeRawUnsafe(
       `INSERT INTO MATCH_SCHEDULE (season, matchday, home_team, away_team, match_date, match_time, edition_date, home_score, away_score, is_postponed, source)
