@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { jsonError500 } from "@/lib/api-error";
 import { prisma, inParams } from "@/lib/prisma";
-import { getCurrentSeasonKey } from "@/lib/season";
+import { getCurrentSeasonKey, getSeasonFilters } from "@/lib/season";
 import { requireAdmin } from "@/lib/admin-auth";
 
 function nextPowerOf2(n: number): number {
@@ -114,8 +114,17 @@ export async function POST(request: Request) {
       if (participantIds && participantIds.length > 0) {
         userIds = participantIds;
       } else {
-        const participants = await prisma.$queryRawUnsafe<{ ID_USER: number }[]>(
-          "SELECT DISTINCT ID_USER FROM LEAGUE_USER WHERE ID_LEAGUE > 0"
+        // Inscrits de la saison courante seulement : LEAGUE_USER garde les
+        // ligues des saisons passées (code review 2026-12-21, C2).
+        const seasonLeagues = await prisma.league.findMany({
+          where: (await getSeasonFilters()).league,
+          select: { id: true },
+        });
+        const ids = seasonLeagues.map((l) => Number(l.id));
+        const [ph, vals] = inParams(ids);
+        const participants = ids.length === 0 ? [] : await prisma.$queryRawUnsafe<{ ID_USER: number }[]>(
+          `SELECT DISTINCT ID_USER FROM LEAGUE_USER WHERE ID_LEAGUE IN (${ph})`,
+          ...vals
         );
         userIds = participants.map((p) => Number(p.ID_USER));
       }
@@ -233,13 +242,26 @@ export async function POST(request: Request) {
       );
       const petitPoucet = cupRow?.petit_poucet === 1;
 
+      // STATS_USER garde toutes les saisons et ID_USER est global : sans ce
+      // filtre, le score de coupe d'une journée additionnait la même journée
+      // de chaque saison jouée (code review 2026-12-21, C2). Les ids viennent
+      // de la base (entiers), pas de la requête.
+      const seasonLeagueIds = (await prisma.league.findMany({
+        where: (await getSeasonFilters()).league,
+        select: { id: true },
+      })).map((l) => Number(l.id)).filter((id) => Number.isInteger(id) && id > 0);
+      if (seasonLeagueIds.length === 0) {
+        return NextResponse.json({ error: "Aucune ligue dans la saison courante" }, { status: 400 });
+      }
+      const inSeason = `ID_LEAGUE IN (${seasonLeagueIds.join(",")})`;
+
       // Two rank maps:
       //  - intraLeagueRank: rank within each user's own league (1-18) -> used for petit poucet bonus
       //  - interLeagueRank: rank across all leagues (1-54) -> used as 2nd tiebreak when scores AND avg are equal
       const intraLeagueRank = new Map<number, number>();
       const leagueStats = await prisma.$queryRawUnsafe<{ userId: number; leagueId: number; total: number }[]>(
         `SELECT s.ID_USER as userId, s.ID_LEAGUE as leagueId, SUM(s.PTS_TOT) as total
-         FROM STATS_USER s WHERE s.ID_LEAGUE > 0
+         FROM STATS_USER s WHERE s.${inSeason}
          GROUP BY s.ID_USER, s.ID_LEAGUE`
       );
       const byLeague = new Map<number, { userId: number; total: number }[]>();
@@ -256,7 +278,7 @@ export async function POST(request: Request) {
       const interLeagueRank = new Map<number, number>();
       const allStats = await prisma.$queryRawUnsafe<{ userId: number; total: number }[]>(
         `SELECT s.ID_USER as userId, SUM(s.PTS_TOT) as total
-         FROM STATS_USER s WHERE s.ID_LEAGUE > 0
+         FROM STATS_USER s WHERE s.${inSeason}
          GROUP BY s.ID_USER ORDER BY total DESC`
       );
       allStats.forEach((s, i) => interLeagueRank.set(Number(s.userId), i + 1));
@@ -275,11 +297,11 @@ export async function POST(request: Request) {
 
         // Get day scores for both users
         const [s1] = await prisma.$queryRawUnsafe<{ pts: number; player_used: number }[]>(
-          "SELECT COALESCE(SUM(PTS_TOT),0) as pts, COALESCE(SUM(PLAYER_USED),0) as player_used FROM STATS_USER WHERE ID_USER = ? AND DAY = ?",
+          `SELECT COALESCE(SUM(PTS_TOT),0) as pts, COALESCE(SUM(PLAYER_USED),0) as player_used FROM STATS_USER WHERE ID_USER = ? AND DAY = ? AND ${inSeason}`,
           match.user1_id, match.matchday
         );
         const [s2] = await prisma.$queryRawUnsafe<{ pts: number; player_used: number }[]>(
-          "SELECT COALESCE(SUM(PTS_TOT),0) as pts, COALESCE(SUM(PLAYER_USED),0) as player_used FROM STATS_USER WHERE ID_USER = ? AND DAY = ?",
+          `SELECT COALESCE(SUM(PTS_TOT),0) as pts, COALESCE(SUM(PLAYER_USED),0) as player_used FROM STATS_USER WHERE ID_USER = ? AND DAY = ? AND ${inSeason}`,
           match.user2_id, match.matchday
         );
 

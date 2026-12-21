@@ -53,7 +53,8 @@ async function callClaude(prompt: string): Promise<string> {
   });
   if (!res.ok) throw new Error(`Claude: ${res.status}`);
   const data = await res.json();
-  return data.content?.[0]?.text ?? "";
+  const block = (data.content ?? []).find((b: { type?: string; text?: string }) => b.type === "text");
+  return (block?.text ?? "").trim();
 }
 
 async function callGemini(modelId: string, prompt: string): Promise<string> {
@@ -72,7 +73,13 @@ async function callGemini(modelId: string, prompt: string): Promise<string> {
     { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
   );
   if (!res.ok) {
-    throw new Error(`Gemini ${modelId}: ${res.status} ${res.statusText}`);
+    // Le corps de la réponse porte la cause (clé invalide, paramètre refusé...).
+    // Sans lui, les 400 de décembre 2026 étaient indiagnosticables (code review
+    // 2026-12-21, H2). L'URL (qui contient la clé) n'est jamais loguée.
+    const detail = (await res.text().catch(() => "")).replace(/\s+/g, " ").slice(0, 400);
+    const err = new Error(`Gemini ${modelId}: ${res.status} ${res.statusText} ${detail}`) as Error & { status?: number };
+    err.status = res.status;
+    throw err;
   }
   const data = await res.json();
   const parts: { text?: string }[] = data.candidates?.[0]?.content?.parts ?? [];
@@ -273,7 +280,11 @@ ${isIncomplete ? `\nATTENTION : cette journée est incomplète (${playedMatches}
         if (text) break;
       } catch (modelErr: unknown) {
         const msg = (modelErr as Error).message ?? "";
-        console.error(`Topo: ${modelId} attempt ${attempt}/${maxRetries} failed: ${msg.slice(0, 80)}`);
+        console.error(`Topo: ${modelId} attempt ${attempt}/${maxRetries} failed: ${msg.slice(0, 500)}`);
+        // Une erreur 4xx (hors 429) se reproduira à l'identique : inutile
+        // d'attendre et de réessayer, on passe au modèle suivant.
+        const status = (modelErr as { status?: number }).status;
+        if (status && status >= 400 && status < 500 && status !== 429) break;
         if (attempt < maxRetries) {
           await new Promise((r) => setTimeout(r, 3000 * attempt));
         }
@@ -285,7 +296,8 @@ ${isIncomplete ? `\nATTENTION : cette journée est incomplète (${playedMatches}
   if (!text && ANTHROPIC_KEY) {
     try {
       text = await callClaude(prompt);
-      console.log("Topo: fallback Claude Sonnet 5.5 OK");
+      if (text) console.log("Topo: fallback Claude Sonnet 5.5 OK");
+      else console.error("Topo: fallback Claude Sonnet 5.5 a renvoyé un texte vide");
     } catch (e: unknown) {
       console.error("Topo: Claude fallback failed:", (e as Error).message);
     }

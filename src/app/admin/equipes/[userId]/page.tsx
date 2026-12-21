@@ -1,4 +1,7 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
+import { getServerSession } from "next-auth";
+import { authOptions } from "@/lib/auth";
+import { isUserAdmin } from "@/lib/admin-auth";
 import {
   getLeagueBySlug,
   getUserById,
@@ -15,6 +18,12 @@ export default async function AdminEquipeUserPage({
   params: Promise<{ userId: string }>;
   searchParams: Promise<{ league?: string; leagueId?: string; day?: string }>;
 }) {
+  // Page admin : elle montre la compo enregistrée d'un participant, y compris
+  // pour une journée à venir. Accès admin requis (code review 2026-12-21, H1).
+  const session = await getServerSession(authOptions);
+  const viewerId = (session?.user as { userId?: number } | undefined)?.userId;
+  if (!viewerId || !(await isUserAdmin(viewerId))) redirect("/login");
+
   const { userId: userIdStr } = await params;
   const { league: slug, leagueId: leagueIdStr, day: dayStr } = await searchParams;
 
@@ -31,7 +40,8 @@ export default async function AdminEquipeUserPage({
 
   const currentDay = await getCurrentMatchday();
   // Use the day param if provided, otherwise default to current matchday
-  const targetDay = dayStr ? Number(dayStr) : currentDay;
+  const dayParsed = dayStr ? Number(dayStr) : NaN;
+  const targetDay = Number.isInteger(dayParsed) && dayParsed >= 1 ? dayParsed : currentDay;
 
   const [team, lastDayScores] = await Promise.all([
     getParticipantTeam(leagueDbId, userId, targetDay),

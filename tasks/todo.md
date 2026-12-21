@@ -761,3 +761,16 @@ sur les conventions TheSportsDB.
   d'inactivité ?
 - [ ] Chroniques Lia des journées passées non régénérées : elles citent les
   anciens scores des 14 participants concernés.
+
+## Code review globale 2026-12-21 (rapport : audits/2026-12-21-code-review.md)
+- [x] C1 limite d'essais de connexion (lot 1). Mots de passe « ligue » : info passée aux admins par Julien, pas de blocage (décision 2026-12-21)
+- [x] C2 coupe scopée saison courante : score, rangs, tirage par défaut (lot 1)
+- [x] H1 garde admin sur admin/equipes/[userId] (lot 1)
+- [x] H2 Lia : corps des 400 Gemini logué, pas de retry 4xx (lot 1). Reste : lire la cause au prochain appel et corriger ; CLAUDE.md à jour (modèles, base OVH, /api/topo authentifiée)
+- [x] H3 admin notes : publication annulée si la sauvegarde échoue (lot 1)
+- [x] H4 ?j= validé + error.tsx / global-error.tsx (lot 1)
+- [ ] H5 dépendances : images.unoptimized, next-auth 4.24.15, mysql2 3.27, shadcn en dev ; Next 15 = chantier à part
+- [ ] H6 season-scope-audit : SCORE, STATS_USER, TEAM, scripts/
+- [x] M3 mercato d'hiver : rejeu sûr après coupure (lot 1)
+- [ ] Coupe 2025-2026 (id 4) encore « active » en base : bloquera la création de la coupe 2026-2027
+- [ ] M1-M11 (hors M3) et basses : voir le rapport

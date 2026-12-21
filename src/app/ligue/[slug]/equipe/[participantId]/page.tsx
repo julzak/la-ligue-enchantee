@@ -32,7 +32,10 @@ export default async function EquipeParticipantPage({
 
   // Default to current matchday when no ?j= is provided (show day results, not cumul)
   const showCumul = j === "cumul";
-  const selectedJournee = showCumul ? currentDay : (j ? Number(j) : currentDay);
+  // ?j= invalide (texte, 0, négatif) : on retombe sur la journée courante au
+  // lieu d'envoyer NaN à Prisma (500, code review 2026-12-21, H4).
+  const jParsed = j ? Number(j) : NaN;
+  const selectedJournee = !showCumul && Number.isInteger(jParsed) && jParsed >= 1 ? jParsed : currentDay;
 
   const [team, standingsData, interleagueData] = await Promise.all([
     getParticipantTeam(league.dbId, participantId, selectedJournee),

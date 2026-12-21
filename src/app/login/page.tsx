@@ -25,7 +25,11 @@ export default function LoginPage() {
     setLoading(false);
 
     if (result?.error) {
-      setError("Identifiant ou mot de passe incorrect");
+      setError(
+        result.error === "TOO_MANY_ATTEMPTS"
+          ? "Trop d'essais ratés. Réessaie dans 15 minutes."
+          : "Identifiant ou mot de passe incorrect"
+      );
     } else {
       router.push("/");
       router.refresh();

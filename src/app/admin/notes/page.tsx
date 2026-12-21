@@ -286,7 +286,9 @@ export default function AdminNotesPage() {
     );
   }, []);
 
-  async function handleSave() {
+  /** Renvoie true si la sauvegarde a réussi (la publication en dépend). */
+  async function handleSave(): Promise<boolean> {
+    let ok = false;
     setSaving(true);
     setMessage("");
     try {
@@ -317,6 +319,7 @@ export default function AdminNotesPage() {
         const ts = new Date().toLocaleString("fr-FR");
         setLastSaved(ts);
         localStorage.setItem("notes_lastSaved", ts);
+        ok = true;
       } else {
         setMessage("Erreur: " + data.error);
       }
@@ -324,6 +327,7 @@ export default function AdminNotesPage() {
       setMessage("Erreur sauvegarde");
     }
     setSaving(false);
+    return ok;
   }
 
   async function handlePublish() {
@@ -331,7 +335,14 @@ export default function AdminNotesPage() {
     setPublishing(true);
     setMessage("");
     try {
-      await handleSave();
+      // Ne jamais publier sur des notes non sauvegardées : le classement serait
+      // recalculé sur l'ancien état sans alerte (code review 2026-12-21, H3).
+      const saved = await handleSave();
+      if (!saved) {
+        setMessage((m) => `${m || "Erreur sauvegarde"}. Publication annulée : rien n'a été publié.`);
+        setPublishing(false);
+        return;
+      }
       const res = await fetch("/api/admin/publish", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

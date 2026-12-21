@@ -230,21 +230,28 @@ export async function applyWinterTransfers(
     const already = await prisma.team.findFirst({
       where: { leagueId: auction.leagueId, userId, playerId: inId, dayFirst: { lte: effectDay }, dayLast: { gte: effectDay } },
     });
-    if (already) continue;
     const outRow = await prisma.team.findFirst({
       where: { leagueId: auction.leagueId, userId, playerId: outId, dayFirst: { lte: effectDay }, dayLast: { gte: effectDay } },
     });
-    if (!outRow) {
+    if (already && !outRow) continue; // transfert déjà complet
+    if (!already && !outRow) {
       skipped.push(`user ${userId} : sortant #${outId} absent de l'effectif, recrue #${inId} non appliquée`);
       continue;
     }
+    // Recrue d'abord, sortant ensuite (code review 2026-12-21, M3). TEAM est en
+    // MyISAM, sans transaction : si le process meurt entre les deux écritures,
+    // le rejeu voit la recrue en place et le sortant encore actif, et termine
+    // le transfert. Dans l'ordre inverse, le rejeu ne trouvait plus le sortant
+    // et la recrue était perdue.
+    if (!already) {
+      await prisma.$executeRawUnsafe(
+        "INSERT INTO TEAM (ID_LEAGUE, ID_USER, ID_PLAYER, DAY_FIRST, DAY_LAST, IS_SUBS) VALUES (?, ?, ?, ?, 38, ?)",
+        auction.leagueId, userId, inId, effectDay, outRow!.isSubs
+      );
+    }
     await prisma.$executeRawUnsafe(
       "UPDATE TEAM SET DAY_LAST = ? WHERE ID_LEAGUE = ? AND ID_USER = ? AND ID_PLAYER = ? AND DAY_FIRST = ?",
-      effectDay - 1, auction.leagueId, userId, outId, outRow.dayFirst
-    );
-    await prisma.$executeRawUnsafe(
-      "INSERT INTO TEAM (ID_LEAGUE, ID_USER, ID_PLAYER, DAY_FIRST, DAY_LAST, IS_SUBS) VALUES (?, ?, ?, ?, 38, ?)",
-      auction.leagueId, userId, inId, effectDay, outRow.isSubs
+      effectDay - 1, auction.leagueId, userId, outId, outRow!.dayFirst
     );
     await syncLineupForJoker({ leagueId: auction.leagueId, userId, playerOutId: outId, playerInId: inId, effectDay });
     applied++;
