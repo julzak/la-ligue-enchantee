@@ -21,6 +21,7 @@ const SRC = path.resolve(__dirname, "..");
 const SEASON_TABLES = [
   "CLUB", "CUP", "JOKER_CONFIG", "LEAGUE", "MATCH_SCHEDULE", "MERCATO_CONFIG",
   "PALMARES", "PAYMENT", "PLAYER", "SCORING_CONFIG", "SEASON_MOVEMENT",
+  "TOPO", // colonne season ajoutée le 2026-12-21 (code review M6)
 ];
 // \b suffit : "_" est un caractère de mot, donc \bCUP\b ne matche pas
 // CUP_MATCH et \bLEAGUE\b ne matche pas ID_LEAGUE / LEAGUE_USER.

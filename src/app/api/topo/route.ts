@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getCurrentMatchday } from "@/lib/db";
+import { getCurrentSeasonKey } from "@/lib/season";
 import { generateTopo, TopoError } from "@/lib/topo";
 import { requireAuth, isUserAdmin } from "@/lib/admin-auth";
 
@@ -15,7 +16,8 @@ export async function GET(request: Request) {
   const currentDay = await getCurrentMatchday();
 
   const rows = await prisma.$queryRawUnsafe<{ content: string; is_provisional: number }[]>(
-    "SELECT content, is_provisional FROM TOPO WHERE matchday = ? AND league_slug = ? LIMIT 1",
+    "SELECT content, is_provisional FROM TOPO WHERE season = ? AND matchday = ? AND league_slug = ? LIMIT 1",
+    await getCurrentSeasonKey(),
     currentDay,
     slug
   );
