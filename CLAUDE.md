@@ -32,7 +32,7 @@ Fantasy football entre potes (~20 ans d'historique). Chronique IA "Lia" qui réd
   ```
 
 ## Stack
-- Next.js 14 (App Router), TypeScript, Tailwind, shadcn (v4 + Base UI)
+- Next.js 15.5 (App Router, React 19 ; `params`/`searchParams` sont des Promise), TypeScript, Tailwind, shadcn (v4 + Base UI). `@emoji-mart/react` ne déclare pas React 19 : `overrides` dans package.json, sinon le npm 10 du serveur refuse l'install (ERESOLVE)
 - Prisma + MySQL (driver `mysql2`)
 - NextAuth pour l'auth
 - Anthropic SDK + Google Gemini pour la synthèse Lia (`src/lib/topo.ts`) : `gemini-3.8-flash` primaire, repli `gemini-3.6-flash`, filet payant Claude Sonnet 5.5. OCR des notes L'Équipe (`scripts/process-matchday.ts`) : `gemini-3.8-flash`, repli `gemini-3.6-flash`. **Depuis décembre 2026, Google refuse tous les appels Gemini depuis le VPS (« User location is not supported », vérifié le 2026-12-21) : chaque chronique sort par le filet Claude.** Les erreurs Gemini sont loguées avec leur corps, un 4xx n'est pas retenté. **Modèles stables uniquement, jamais de preview** (retrait possible sans préavis).
