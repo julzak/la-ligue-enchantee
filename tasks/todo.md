@@ -713,7 +713,7 @@ sur les conventions TheSportsDB.
 
 ## Suites des remontées Pierre / Thomas (2026-09-14, après PR #92 et #93)
 
-- [ ] `api/auction/route.ts:109` et `api/admin/mercato-hiver/route.ts:17,171` dérivent
+- [x] (2026-12-21, module hiver v2) `api/auction/route.ts:109` et `api/admin/mercato-hiver/route.ts:17,171` dérivent
   encore la journée courante de `prisma.score.findFirst` (dernière journée SAISIE,
   non scopée saison). À aligner sur `getCurrentMatchday` (dernière journée
   PUBLIÉE) avant le mercato d'hiver (budget indexé sur le classement J19).

@@ -213,16 +213,22 @@ export default async function ReglementPage() {
             <Section title="6. Mercato d&apos;hiver">
               <p>
                 Un mercato d&apos;hiver permet de renforcer son effectif pendant la trêve.
-                Le budget est inversement proportionnel au classement à la 19e journée :
+                Le budget dépend du classement à la journée fixée par les admins :
               </p>
               <ul className="list-disc list-inside space-y-1 ml-2">
                 <li>1er : 10 pts de budget</li>
-                <li>2e : 12 pts, 3e : 14 pts, etc. (+2 par rang)</li>
-                <li>Dernier (20e) : 48 pts</li>
+                <li>2e : 12 pts, 3e : 14 pts, etc. (+2 par rang, budget partagé en cas d&apos;égalité de points)</li>
               </ul>
               <p>
-                Le mercato fonctionne par enchères fermées sur 3 tours. Pour chaque joueur acquis,
-                le participant doit désigner un joueur à libérer.
+                Le mercato fonctionne par enchères fermées, en plusieurs tours ouverts et fermés par les admins.
+                Pour chaque joueur recruté, le participant désigne un joueur de son effectif à libérer (1 IN = 1 OUT).
+                Le poste est libre, mais l&apos;effectif doit rester dans les quotas (1 gardien, 3 à 6 défenseurs,
+                3 à 6 milieux, 1 à 4 attaquants). La mise reste modifiable jusqu&apos;à la fermeture du tour.
+              </p>
+              <p>
+                La plus haute mise l&apos;emporte. En cas d&apos;égalité, personne n&apos;obtient le joueur et les points
+                sont rendus. Les points non dépensés restent disponibles pour les tours suivants. Les transferts gagnés
+                s&apos;appliquent dès la journée suivante et toutes les mises du tour deviennent publiques.
               </p>
             </Section>
 

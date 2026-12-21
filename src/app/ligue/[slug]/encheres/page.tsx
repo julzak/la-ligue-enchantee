@@ -2,12 +2,13 @@
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useParams } from "next/navigation";
-import { Loader2, Search, X, Clock, Send, Lock, ArrowRightLeft, Minus, Plus } from "lucide-react";
+import { Loader2, Search, X, Clock, Send, Lock } from "lucide-react";
 import { validateSubmission } from "@/lib/auction-engine";
 import type { Line, EnginePlayer } from "@/lib/auction-engine";
 import { lineFromPosition } from "@/lib/auction-resolution";
 import { findHardLimitErrors } from "@/lib/auction-hard-limits";
 import { ResultsSection } from "./ResultsSection";
+import { WinterMercato } from "./WinterMercato";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -31,13 +32,6 @@ interface WonPlayer {
 interface FreePlayer {
   id: number;
   name: string;
-  position: string;
-  clubName: string;
-}
-
-interface SquadPlayer {
-  playerId: number;
-  playerName: string;
   position: string;
   clubName: string;
 }
@@ -214,312 +208,6 @@ function EmptySlot({ onOpen }: { onOpen: () => void }) {
   );
 }
 
-// ── UI Mercato d'hiver (mode winter) ──────────────────────────────────────
-// Rendu conditionnel : si isWinter, on utilise cette UI dédiée héritée de
-// l'ancienne page (chemin de soumission complet avec sélecteur joueur sortant).
-
-function WinterPage({
-  auction,
-  budget,
-  leagueDbId,
-  wonPlayers,
-  myBids,
-  squad,
-  fetchAuction,
-}: {
-  auction: AuctionState;
-  budget: number;
-  leagueDbId: number;
-  wonPlayers: WonPlayer[];
-  myBids: MyBid[];
-  squad: SquadPlayer[];
-  fetchAuction: () => void;
-}) {
-  const [draftBids, setDraftBids] = useState<DraftBid[]>([]);
-  const [search, setSearch] = useState("");
-  const [searchResults, setSearchResults] = useState<FreePlayer[]>([]);
-  const [submitting, setSubmitting] = useState(false);
-  const [message, setMessage] = useState("");
-
-  useEffect(() => {
-    if (!leagueDbId || search.length < 2) { setSearchResults([]); return; }
-    const timer = setTimeout(() => {
-      fetch(`/api/admin/jokers/free?leagueId=${leagueDbId}&search=${encodeURIComponent(search)}`)
-        .then((r) => r.json())
-        .then((d) => setSearchResults(d.players ?? []))
-        .catch(() => {});
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [leagueDbId, search]);
-
-  function addBid(player: FreePlayer) {
-    if (draftBids.some((b) => b.playerId === player.id)) return;
-    setDraftBids((prev) => [...prev, {
-      playerId: player.id,
-      playerName: player.name,
-      clubName: player.clubName,
-      position: player.position,
-      amount: 1,
-    }]);
-    setSearch("");
-    setSearchResults([]);
-  }
-
-  function updateBidAmount(playerId: number, delta: number) {
-    setDraftBids((prev) => prev.map((b) => b.playerId === playerId ? { ...b, amount: Math.max(1, b.amount + delta) } : b));
-  }
-
-  function setBidAmount(playerId: number, amount: number) {
-    setDraftBids((prev) => prev.map((b) => b.playerId === playerId ? { ...b, amount: Math.max(1, amount) } : b));
-  }
-
-  function setPlayerOut(playerId: number, playerOutId: number) {
-    const outPlayer = squad.find((s) => s.playerId === playerOutId);
-    setDraftBids((prev) => prev.map((b) => b.playerId === playerId ? {
-      ...b,
-      playerOutId,
-      playerOutName: outPlayer?.playerName ?? "",
-    } : b));
-  }
-
-  function removeBid(playerId: number) {
-    setDraftBids((prev) => prev.filter((b) => b.playerId !== playerId));
-  }
-
-  const totalDraft = draftBids.reduce((sum, b) => sum + b.amount, 0);
-  const budgetAfter = budget - totalDraft;
-  const usedOutIds = new Set(draftBids.map((b) => b.playerOutId).filter((id): id is number => !!id));
-  const winterValid = draftBids.every((b) => b.playerOutId && b.playerOutId > 0);
-
-  async function submitBids() {
-    if (draftBids.length === 0) return;
-    if (!winterValid) { setMessage("Chaque enchere doit designer un joueur sortant"); return; }
-    setSubmitting(true);
-    setMessage("");
-    try {
-      const res = await fetch("/api/auction", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          leagueId: leagueDbId,
-          bids: draftBids.map((b) => ({
-            playerId: b.playerId,
-            amount: b.amount,
-            playerOutId: b.playerOutId,
-          })),
-        }),
-      });
-      const data = await res.json();
-      if (data.ok) {
-        setMessage(data.message);
-        setDraftBids([]);
-        fetchAuction();
-      } else {
-        setMessage("Erreur: " + data.error);
-      }
-    } catch {
-      setMessage("Erreur réseau");
-    }
-    setSubmitting(false);
-  }
-
-  return (
-    <div className="space-y-6 max-w-3xl">
-      {/* Header */}
-      <div className="bg-surface rounded-lg border border-white/[0.07] p-6">
-        <div className="flex items-center gap-3 mb-4">
-          <ArrowRightLeft className="w-6 h-6 text-blue-400" />
-          <h2 className="font-serif text-xl text-white">
-            Mercato d&apos;hiver — Tour {auction.currentRound}
-          </h2>
-          <span className={`text-xs px-2 py-1 rounded ${auction.isOpen ? "bg-vert/20 text-vert" : "bg-rouge/20 text-rouge"}`}>
-            {auction.isOpen ? "Ouvert" : "Fermé"}
-          </span>
-        </div>
-        <div className="grid grid-cols-2 gap-4 text-center">
-          <div>
-            <span className="text-2xl font-serif font-bold text-blue-400">{budget}</span>
-            <p className="text-xs text-muted mt-1">Points restants</p>
-          </div>
-          <div>
-            <span className="text-2xl font-serif font-bold text-white">{wonPlayers.length}</span>
-            <p className="text-xs text-muted mt-1">Joueurs recrutés</p>
-          </div>
-        </div>
-        <p className="text-xs text-muted text-center mt-3 flex items-center justify-center gap-1.5">
-          <ArrowRightLeft className="w-3.5 h-3.5" />
-          Chaque recrutement implique la libération d&apos;un joueur (1 IN = 1 OUT)
-        </p>
-      </div>
-
-      {message && (
-        <div className={`px-4 py-2 rounded text-sm ${message.includes("Erreur") ? "bg-rouge/10 text-rouge" : "bg-vert/10 text-vert"}`}>
-          {message}
-        </div>
-      )}
-
-      {/* Place bids (only when open) */}
-      {auction.isOpen && (
-        <div className="space-y-4">
-          <h3 className="font-serif text-base text-white">Placer vos enchères (mercato d&apos;hiver)</h3>
-
-          {/* Search */}
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted" />
-            <input
-              type="text"
-              placeholder="Chercher un joueur..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full bg-surface-2 border border-white/[0.07] rounded pl-9 pr-3 py-2 text-sm text-white placeholder:text-muted focus:outline-none focus:border-blue-400"
-            />
-          </div>
-
-          {searchResults.length > 0 && (
-            <div className="bg-surface rounded-lg border border-white/[0.07] max-h-48 overflow-y-auto">
-              {searchResults.map((p) => (
-                <button
-                  key={p.id}
-                  onClick={() => addBid(p)}
-                  className="w-full flex items-center gap-2 px-3 py-2 text-sm text-white hover:bg-white/[0.03] border-b border-white/[0.04] last:border-b-0"
-                >
-                  <Plus className="w-3 h-3 text-vert" />
-                  <span className="text-[10px] text-muted w-8">{p.position.slice(0, 3)}</span>
-                  <span className="flex-1 text-left truncate">{p.name}</span>
-                  <span className="text-[10px] text-muted">{p.clubName.split(" ")[0]}</span>
-                </button>
-              ))}
-            </div>
-          )}
-
-          {/* Draft bids */}
-          {draftBids.length > 0 && (
-            <div className="bg-surface rounded-lg border border-blue-400/20 overflow-hidden">
-              {draftBids.map((b) => (
-                <div key={b.playerId} className="border-b border-white/[0.04] last:border-b-0">
-                  <div className="flex items-center gap-2 px-4 py-2">
-                    <button onClick={() => removeBid(b.playerId)} className="text-rouge hover:text-rouge/70">
-                      <Minus className="w-4 h-4" />
-                    </button>
-                    <span className="text-sm text-white flex-1 truncate">{b.playerName}</span>
-                    <span className="text-[10px] text-muted">{b.clubName.split(" ")[0]}</span>
-                    <div className="flex items-center gap-1">
-                      <button onClick={() => updateBidAmount(b.playerId, -1)} className="w-6 h-6 rounded bg-surface-2 text-muted hover:text-white flex items-center justify-center text-xs">-</button>
-                      <input
-                        type="number"
-                        min={1}
-                        max={budget}
-                        value={b.amount}
-                        onChange={(e) => setBidAmount(b.playerId, parseInt(e.target.value) || 1)}
-                        className="w-14 h-6 rounded bg-surface-2 border border-white/[0.07] text-sm text-blue-400 font-bold text-center tabular-nums focus:outline-none focus:border-blue-400 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                      />
-                      <button onClick={() => updateBidAmount(b.playerId, 1)} className="w-6 h-6 rounded bg-surface-2 text-muted hover:text-white flex items-center justify-center text-xs">+</button>
-                    </div>
-                  </div>
-                  {/* Player OUT selector */}
-                  <div className="px-4 pb-2">
-                    <div className="flex items-center gap-2">
-                      <ArrowRightLeft className="w-3.5 h-3.5 text-rouge shrink-0" />
-                      <span className="text-xs text-muted shrink-0">Joueur sortant :</span>
-                      <select
-                        value={b.playerOutId ?? ""}
-                        onChange={(e) => setPlayerOut(b.playerId, Number(e.target.value))}
-                        className="flex-1 bg-surface-2 border border-white/[0.07] rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-blue-400"
-                      >
-                        <option value="">Choisir un joueur à libérer...</option>
-                        {squad
-                          .filter((s) => !usedOutIds.has(s.playerId) || s.playerId === b.playerOutId)
-                          .map((s) => (
-                            <option key={s.playerId} value={s.playerId}>
-                              {s.playerName} ({s.position.slice(0, 3)}) - {s.clubName.split(" ")[0]}
-                            </option>
-                          ))}
-                      </select>
-                    </div>
-                  </div>
-                </div>
-              ))}
-              <div className="flex items-center justify-between px-4 py-3 bg-surface-2">
-                <span className={`text-sm ${budgetAfter < 0 ? "text-rouge" : "text-muted"}`}>
-                  Reste après enchères : <strong className="text-white">{budgetAfter}</strong> pts
-                </span>
-                <button
-                  onClick={submitBids}
-                  disabled={submitting || !winterValid}
-                  className="h-9 px-4 bg-blue-500 text-white font-semibold rounded text-sm hover:opacity-90 flex items-center gap-2 disabled:opacity-50"
-                >
-                  {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-                  Enchérir
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* My current bids */}
-      {myBids.length > 0 && (
-        <div>
-          <h3 className="font-serif text-base text-white mb-3">Mes enchères (tour {auction.currentRound})</h3>
-          <div className="bg-surface rounded-lg border border-white/[0.07] overflow-hidden">
-            {myBids.map((b) => (
-              <div key={b.playerId} className={`px-4 py-2 border-b border-white/[0.04] last:border-b-0 ${
-                b.status === "won" ? "bg-vert/5"
-                : b.status === "lost" ? "bg-rouge/5 opacity-50"
-                : b.status === "tie" ? "bg-blue-400/5"
-                : b.status === "removed" ? "bg-rouge/5 opacity-40"
-                : ""
-              }`}>
-                <div className="flex items-center gap-2">
-                  <span className="text-sm text-white flex-1">{b.playerName}</span>
-                  <span className="text-[10px] text-muted">{b.clubName.split(" ")[0]}</span>
-                  <span className="text-sm text-blue-400 font-bold tabular-nums">{b.amount}</span>
-                  <span className={`text-xs ${
-                    b.status === "won" ? "text-vert"
-                    : b.status === "lost" ? "text-rouge"
-                    : b.status === "tie" ? "text-blue-400"
-                    : b.status === "removed" ? "text-rouge/60"
-                    : "text-muted"
-                  }`}>
-                    {b.status === "won" ? "✓"
-                    : b.status === "lost" ? "✗"
-                    : b.status === "tie" ? "="
-                    : b.status === "removed" ? "Retirée (pénalité)"
-                    : "⏳"}
-                  </span>
-                </div>
-                {b.playerOutName && (
-                  <div className="flex items-center gap-1.5 mt-1">
-                    <ArrowRightLeft className="w-3 h-3 text-rouge" />
-                    <span className="text-[11px] text-muted">Sortant : <span className="text-rouge/80">{b.playerOutName}</span></span>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Won players */}
-      {wonPlayers.length > 0 && (
-        <div>
-          <h3 className="font-serif text-base text-white mb-3">Recrutés cet hiver ({wonPlayers.length})</h3>
-          <div className="bg-surface rounded-lg border border-white/[0.07] overflow-hidden">
-            {wonPlayers.map((p) => (
-              <div key={p.playerId} className="flex items-center gap-2 px-4 py-2 border-b border-white/[0.04] last:border-b-0">
-                <span className="text-[10px] text-muted w-8">{p.position.slice(0, 3)}</span>
-                <span className="text-sm text-white flex-1">{p.playerName}</span>
-                <span className="text-[10px] text-muted">{p.clubName.split(" ")[0]}</span>
-                <span className="text-xs text-blue-400 tabular-nums">{p.amount} pts</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-    </div>
-  );
-}
-
 // ── Page principale ────────────────────────────────────────────────────────
 
 export default function EncheresPage() {
@@ -530,7 +218,6 @@ export default function EncheresPage() {
   const [budget, setBudget] = useState(0);
   const [wonPlayers, setWonPlayers] = useState<WonPlayer[]>([]);
   const [myBids, setMyBids] = useState<MyBid[]>([]);
-  const [squad, setSquad] = useState<SquadPlayer[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(null);
@@ -587,7 +274,6 @@ export default function EncheresPage() {
       setBudget(data.budget ?? 0);
       setWonPlayers(data.wonPlayers ?? []);
       setMyBids(data.myBids ?? []);
-      setSquad(data.squad ?? []);
 
       // M1 (amendé 2026-08-12) : charger le panier depuis le brouillon s'il
       // existe, sinon depuis la mise soumise (pending). lastSyncedRef est
@@ -828,20 +514,9 @@ export default function EncheresPage() {
     );
   }
 
-  // B2 : mode winter → UI dédiée héritée avec sélecteur joueur sortant
-  const isWinter = auction.type === "winter";
-  if (isWinter) {
-    return (
-      <WinterPage
-        auction={auction}
-        budget={budget}
-        leagueDbId={leagueDbId}
-        wonPlayers={wonPlayers}
-        myBids={myBids}
-        squad={squad}
-        fetchAuction={fetchAuction}
-      />
-    );
+  // Mercato d'hiver : module séparé (§5 du règlement), données propres.
+  if (auction.type === "winter") {
+    return <WinterMercato leagueDbId={leagueDbId} />;
   }
 
   const isClosed = !auction.isOpen;

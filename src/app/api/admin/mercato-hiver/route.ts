@@ -1,366 +1,247 @@
 import { NextResponse } from "next/server";
 import { jsonError500 } from "@/lib/api-error";
-import { prisma, inParams } from "@/lib/prisma";
+import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
+import { getCurrentMatchday } from "@/lib/db";
+import { computeWinterBudgets, resolveWinterRound } from "@/lib/winter-mercato-core";
+import {
+  getWinterAuction,
+  getWinterRankingMatchday,
+  getWinterEffectDay,
+  loadWinterBids,
+  talliedRounds,
+  applyWinterTransfers,
+} from "@/lib/winter-mercato";
 
-// GET: winter auction status + standings-based budgets for a league
+// Console admin du mercato d'hiver (docs/regles-encheres.md §5).
+// Pendant un tour (open/closed), les mises restent SECRÈTES pour l'admin :
+// seul l'état « a enregistré une mise » est exposé (§5.5, remontée Pierre du
+// 2026-12-21). Les mises d'un tour deviennent visibles une fois dépouillé.
+// Aucun tirage au sort : égalité = personne (§5.4).
+
+async function loadMembers(leagueId: number) {
+  const rows = await prisma.$queryRawUnsafe<{ userId: number; userName: string | null }[]>(
+    `SELECT lu.ID_USER as userId, u.NAME as userName
+       FROM LEAGUE_USER lu JOIN USER u ON u.ID_USER = lu.ID_USER
+      WHERE lu.ID_LEAGUE = ?`,
+    leagueId
+  );
+  return rows.map((r) => ({
+    userId: Number(r.userId),
+    userName: (r.userName ?? "").replace(/<[^>]*>/g, "").trim() || `#${r.userId}`,
+  }));
+}
+
+async function loadTotals(leagueId: number, day: number) {
+  const rows = await prisma.$queryRawUnsafe<{ userId: number; total: number }[]>(
+    "SELECT ID_USER as userId, SUM(PTS_TOT) as total FROM STATS_USER WHERE ID_LEAGUE = ? AND DAY <= ? GROUP BY ID_USER",
+    leagueId, day
+  );
+  return new Map(rows.map((r) => [Number(r.userId), Number(r.total)]));
+}
+
 export async function GET(request: Request) {
   const auth = await requireAdmin();
   if (auth.error) return auth.error;
-  const { searchParams } = new URL(request.url);
-  const leagueId = Number(searchParams.get("leagueId") ?? 0);
-
+  const leagueId = Number(new URL(request.url).searchParams.get("leagueId") ?? 0);
   if (!leagueId) return NextResponse.json({ auction: null, participants: [] });
 
-  // Get current standings to compute winter budgets
-  // Budget formula: 1st = 10 pts, then +2 per rank (2nd=12, 3rd=14, ..., 18th=44)
-  const currentDay = (await prisma.score.findFirst({ orderBy: { day: "desc" } }))?.day ?? 1;
+  const [rankingMatchday, publishedDay, effectDay, members, auction] = await Promise.all([
+    getWinterRankingMatchday(),
+    getCurrentMatchday(),
+    getWinterEffectDay(),
+    loadMembers(leagueId),
+    getWinterAuction(leagueId),
+  ]);
+  const names = new Map(members.map((m) => [m.userId, m.userName]));
 
-  // Get cumulative totals from STATS_USER
-  const allStats = await prisma.$queryRawUnsafe<{ userId: number; total: number }[]>(
-    `SELECT ID_USER as userId, SUM(PTS_TOT) as total
-     FROM STATS_USER WHERE ID_LEAGUE = ? AND DAY <= ?
-     GROUP BY ID_USER ORDER BY total DESC`,
-    leagueId, currentDay
-  );
+  // Classement de référence (aperçu avant ouverture, rang affiché après).
+  const preview = rankingMatchday
+    ? computeWinterBudgets(members.map((m) => m.userId), await loadTotals(leagueId, rankingMatchday))
+    : [];
+  const previewByUser = new Map(preview.map((p) => [p.userId, p]));
 
-  // Get user names
-  const leagueUsers = await prisma.$queryRawUnsafe<{ userId: number; userName: string }[]>(
-    `SELECT lu.ID_USER as userId, u.NAME as userName
-     FROM LEAGUE_USER lu JOIN USER u ON lu.ID_USER = u.ID_USER
-     WHERE lu.ID_LEAGUE = ?`,
-    leagueId
-  );
-  const userNameMap = new Map(leagueUsers.map((u) => [Number(u.userId), (u.userName ?? "").replace(/<[^>]*>/g, "").trim()]));
-
-  // Build standings with rank-based budgets
-  const standings = allStats.map((s, i) => {
-    const rank = i + 1;
-    const winterBudget = 10 + (rank - 1) * 2; // 1st=10, 2nd=12, ..., 18th=44
-    return {
-      userId: Number(s.userId),
-      userName: userNameMap.get(Number(s.userId)) ?? `User ${s.userId}`,
-      rank,
-      totalPoints: Math.round(Number(s.total) * 10) / 10,
-      winterBudget,
-    };
-  });
-
-  // Find existing winter auction
-  const auction = await prisma.$queryRawUnsafe<{
-    id: number; league_id: number; status: string; current_round: number; type: string;
-  }[]>(
-    "SELECT * FROM AUCTION WHERE league_id = ? AND type = 'winter' ORDER BY id DESC LIMIT 1",
-    leagueId
-  );
-
-  if (auction.length === 0) {
-    return NextResponse.json({ auction: null, participants: standings });
+  if (!auction) {
+    return NextResponse.json({
+      auction: null,
+      rankingMatchday,
+      publishedDay,
+      effectDay,
+      participants: preview.map((p) => ({
+        userId: p.userId,
+        userName: names.get(p.userId) ?? `#${p.userId}`,
+        rank: p.rank,
+        totalPoints: p.totalPoints,
+        budget: p.budget,
+      })),
+      publicBids: [],
+    });
   }
 
-  const a = {
-    id: Number(auction[0].id),
-    league_id: Number(auction[0].league_id),
-    status: auction[0].status,
-    current_round: Number(auction[0].current_round),
-  };
+  const [budgets, won, submitted] = await Promise.all([
+    prisma.$queryRawUnsafe<{ user_id: number; budget: number }[]>(
+      "SELECT user_id, budget FROM AUCTION_BUDGET WHERE auction_id = ?", auction.id
+    ),
+    prisma.$queryRawUnsafe<{ user_id: number; spent: number; cnt: number }[]>(
+      `SELECT user_id, SUM(amount) as spent, COUNT(*) as cnt FROM AUCTION_BID
+        WHERE auction_id = ? AND status = 'won' GROUP BY user_id`, auction.id
+    ),
+    prisma.$queryRawUnsafe<{ user_id: number }[]>(
+      `SELECT DISTINCT user_id FROM AUCTION_BID
+        WHERE auction_id = ? AND round = ? AND status = 'pending'`, auction.id, auction.currentRound
+    ),
+  ]);
+  const wonMap = new Map(won.map((w) => [Number(w.user_id), { spent: Number(w.spent), cnt: Number(w.cnt) }]));
+  const submittedSet = new Set(submitted.map((s) => Number(s.user_id)));
+  const roundInProgress = auction.status === "open" || auction.status === "closed";
 
-  // Get bids for current round (including player_out info)
-  const bids = await prisma.$queryRawUnsafe<{
-    user_id: number; player_id: number; amount: number; status: string;
-    fname: string; lname: string; club_name: string; player_out_id: number | null;
-  }[]>(
-    `SELECT b.user_id, b.player_id, b.amount, b.status, p.FNAME as fname, p.LNAME as lname, c.NAME as club_name, b.player_out_id
-     FROM AUCTION_BID b
-     JOIN PLAYER p ON b.player_id = p.ID_PLAYER
-     JOIN CLUB c ON p.ID_CLUB = c.ID_CLUB
-     WHERE b.auction_id = ? AND b.round = ?
-     ORDER BY b.amount DESC`,
-    a.id, a.current_round
-  );
-
-  // Get player_out names
-  const playerOutIds = bids.map((b) => b.player_out_id).filter((id): id is number => id !== null && id > 0);
-  let playerOutMap = new Map<number, string>();
-  if (playerOutIds.length > 0) {
-    const [ph, vs] = inParams(playerOutIds);
-    const outPlayers = await prisma.$queryRawUnsafe<{ id: number; fname: string; lname: string }[]>(
-      `SELECT ID_PLAYER as id, FNAME as fname, LNAME as lname FROM PLAYER WHERE ID_PLAYER IN (${ph})`, ...vs
-    );
-    playerOutMap = new Map(outPlayers.map((p) => [Number(p.id), `${p.fname} ${p.lname}`.trim()]));
-  }
-
-  // Get per-user winter budget (stored in AUCTION_BUDGET table)
-  const userBudgets = await prisma.$queryRawUnsafe<{ user_id: number; budget: number }[]>(
-    "SELECT user_id, budget FROM AUCTION_BUDGET WHERE auction_id = ?",
-    a.id
-  );
-  const budgetMap = new Map(userBudgets.map((b) => [Number(b.user_id), Number(b.budget)]));
-
-  // Calculate spent per user (won bids)
-  const spent = await prisma.$queryRawUnsafe<{ user_id: number; total_spent: number }[]>(
-    `SELECT user_id, SUM(amount) as total_spent FROM AUCTION_BID
-     WHERE auction_id = ? AND status = 'won'
-     GROUP BY user_id`,
-    a.id
-  );
-  const spentMap = new Map(spent.map((s) => [Number(s.user_id), Number(s.total_spent)]));
-
-  // Count players won per user
-  const won = await prisma.$queryRawUnsafe<{ user_id: number; cnt: number }[]>(
-    `SELECT user_id, COUNT(*) as cnt FROM AUCTION_BID
-     WHERE auction_id = ? AND status = 'won'
-     GROUP BY user_id`,
-    a.id
-  );
-  const wonMap = new Map(won.map((w) => [Number(w.user_id), Number(w.cnt)]));
-
-  // Merge standings with auction data
-  const participantData = standings.map((s) => ({
-    ...s,
-    assignedBudget: budgetMap.get(s.userId) ?? s.winterBudget,
-    budgetRemaining: (budgetMap.get(s.userId) ?? s.winterBudget) - (spentMap.get(s.userId) ?? 0),
-    playersWon: wonMap.get(s.userId) ?? 0,
-  }));
+  const participants = budgets
+    .map((b) => {
+      const userId = Number(b.user_id);
+      const w = wonMap.get(userId) ?? { spent: 0, cnt: 0 };
+      const p = previewByUser.get(userId);
+      return {
+        userId,
+        userName: names.get(userId) ?? `#${userId}`,
+        rank: p?.rank ?? null,
+        totalPoints: p?.totalPoints ?? null,
+        budget: Number(b.budget),
+        spent: w.spent,
+        remaining: Number(b.budget) - w.spent,
+        transfers: w.cnt,
+        hasSubmitted: roundInProgress ? submittedSet.has(userId) : null,
+      };
+    })
+    .sort((a, b) => a.budget - b.budget || a.userName.localeCompare(b.userName, "fr"));
 
   return NextResponse.json({
     auction: {
-      id: a.id,
-      leagueId: a.league_id,
-      status: a.status,
-      currentRound: a.current_round,
-      type: "winter",
+      id: auction.id,
+      status: auction.status,
+      currentRound: auction.currentRound,
     },
-    bids: bids.map((b) => ({
-      userId: Number(b.user_id),
-      playerId: Number(b.player_id),
-      playerName: `${b.fname} ${b.lname}`.trim(),
-      clubName: b.club_name,
-      amount: Number(b.amount),
-      status: b.status,
-      playerOutId: b.player_out_id ? Number(b.player_out_id) : null,
-      playerOutName: b.player_out_id ? (playerOutMap.get(Number(b.player_out_id)) ?? null) : null,
-    })),
-    participants: participantData,
+    rankingMatchday,
+    publishedDay,
+    effectDay,
+    participants,
+    publicBids: await loadWinterBids(auction.id, { rounds: talliedRounds(auction) }),
   });
 }
 
-// POST: admin actions for winter mercato
+type Action = "create" | "close-round" | "reopen-round" | "resolve-round" | "open-next" | "close-auction";
+
 export async function POST(request: Request) {
   const auth = await requireAdmin();
   if (auth.error) return auth.error;
   try {
-    const { action, leagueId } = await request.json() as {
-      action: "create" | "open" | "close-round" | "resolve-round" | "resolve-tiebreak" | "close-auction";
-      leagueId: number;
-    };
+    const { action, leagueId } = await request.json() as { action: Action; leagueId: number };
+    if (!leagueId) return NextResponse.json({ error: "leagueId requis" }, { status: 400 });
+    const fail = (error: string) => NextResponse.json({ error }, { status: 400 });
 
     if (action === "create") {
-      // Create winter auction with per-user budgets
-
-      // Check no existing active winter auction
-      const existing = await prisma.$queryRawUnsafe<{ id: number }[]>(
-        "SELECT id FROM AUCTION WHERE league_id = ? AND type = 'winter' AND status != 'resolved' LIMIT 1",
-        leagueId
-      );
-      if (existing.length > 0) {
-        return NextResponse.json({ error: "Un mercato d'hiver est deja en cours" }, { status: 400 });
+      if (await getWinterAuction(leagueId, true)) return fail("Un mercato d'hiver est déjà en cours pour cette ligue.");
+      const rankingMatchday = await getWinterRankingMatchday();
+      if (!rankingMatchday) {
+        return fail("Journée de classement non réglée : Admin > Configuration > Mercato d'hiver.");
       }
+      const publishedDay = await getCurrentMatchday();
+      if (publishedDay < rankingMatchday) {
+        return fail(`La J${rankingMatchday} n'est pas encore publiée (dernière publiée : J${publishedDay}).`);
+      }
+      const members = await loadMembers(leagueId);
+      const budgets = computeWinterBudgets(members.map((m) => m.userId), await loadTotals(leagueId, rankingMatchday));
+      if (budgets.length === 0) return fail("Aucun participant dans cette ligue.");
 
-      // Get standings for budget calculation
-      const currentDay = (await prisma.score.findFirst({ orderBy: { day: "desc" } }))?.day ?? 1;
-      const allStats = await prisma.$queryRawUnsafe<{ userId: number; total: number }[]>(
-        `SELECT ID_USER as userId, SUM(PTS_TOT) as total
-         FROM STATS_USER WHERE ID_LEAGUE = ? AND DAY <= ?
-         GROUP BY ID_USER ORDER BY total DESC`,
-        leagueId, currentDay
-      );
-
-      // Create the auction (players_per_user=0 for winter — no fixed quota)
-      await prisma.$executeRawUnsafe(
-        "INSERT INTO AUCTION (league_id, status, current_round, budget_per_user, players_per_user, type) VALUES (?, 'open', 1, 0, 0, 'winter')",
-        leagueId
-      );
-
-      // Get the created auction ID
-      const [newAuction] = await prisma.$queryRawUnsafe<{ id: number }[]>(
-        "SELECT id FROM AUCTION WHERE league_id = ? AND type = 'winter' ORDER BY id DESC LIMIT 1",
-        leagueId
-      );
-      const auctionId = Number(newAuction.id);
-
-      // Create AUCTION_BUDGET entries for each user
-      for (let i = 0; i < allStats.length; i++) {
-        const rank = i + 1;
-        const budget = 10 + (rank - 1) * 2;
-        await prisma.$executeRawUnsafe(
-          "INSERT INTO AUCTION_BUDGET (auction_id, user_id, budget) VALUES (?, ?, ?)",
-          auctionId, Number(allStats[i].userId), budget
+      await prisma.$transaction(async (tx) => {
+        await tx.$executeRawUnsafe(
+          "INSERT INTO AUCTION (league_id, status, current_round, budget_per_user, players_per_user, type) VALUES (?, 'open', 1, 0, 0, 'winter')",
+          leagueId
         );
-      }
-
-      return NextResponse.json({ ok: true, message: "Mercato d'hiver ouvert (tour 1)" });
+        const [row] = await tx.$queryRawUnsafe<{ id: number }[]>("SELECT LAST_INSERT_ID() as id");
+        for (const b of budgets) {
+          await tx.$executeRawUnsafe(
+            "INSERT INTO AUCTION_BUDGET (auction_id, user_id, budget) VALUES (?, ?, ?)",
+            Number(row.id), b.userId, b.budget
+          );
+        }
+      });
+      return NextResponse.json({ ok: true, message: `Mercato d'hiver ouvert, tour 1 (budgets au classement J${rankingMatchday}).` });
     }
 
-    if (action === "open") {
-      // Open next round of existing winter auction
-      const existing = await prisma.$queryRawUnsafe<{ id: number }[]>(
-        "SELECT id FROM AUCTION WHERE league_id = ? AND type = 'winter' AND status != 'resolved' ORDER BY id DESC LIMIT 1",
-        leagueId
-      );
-      if (existing.length === 0) {
-        return NextResponse.json({ error: "Pas de mercato d'hiver actif" }, { status: 400 });
-      }
-      await prisma.$executeRawUnsafe(
-        "UPDATE AUCTION SET status = 'open', current_round = current_round + 1 WHERE id = ?",
-        existing[0].id
-      );
-      return NextResponse.json({ ok: true, message: "Tour suivant ouvert" });
-    }
+    const auction = await getWinterAuction(leagueId, true);
+    if (!auction) return fail("Pas de mercato d'hiver en cours.");
+    const setStatus = (status: string, from: string) =>
+      prisma.$executeRawUnsafe("UPDATE AUCTION SET status = ? WHERE id = ? AND status = ?", status, auction.id, from);
 
     if (action === "close-round") {
-      await prisma.$executeRawUnsafe(
-        "UPDATE AUCTION SET status = 'closed' WHERE league_id = ? AND type = 'winter' AND status = 'open'",
-        leagueId
-      );
-      return NextResponse.json({ ok: true, message: "Tour ferme aux encheres" });
+      if (auction.status !== "open") return fail("Le tour n'est pas ouvert.");
+      await setStatus("closed", "open");
+      return NextResponse.json({ ok: true, message: `Tour ${auction.currentRound} fermé : les mises sont verrouillées.` });
+    }
+
+    if (action === "reopen-round") {
+      if (auction.status !== "closed") return fail("Le tour n'est pas fermé.");
+      await setStatus("open", "closed");
+      return NextResponse.json({ ok: true, message: `Tour ${auction.currentRound} rouvert.` });
     }
 
     if (action === "resolve-round") {
-      const auction = await prisma.$queryRawUnsafe<{ id: number; current_round: number }[]>(
-        "SELECT id, current_round FROM AUCTION WHERE league_id = ? AND type = 'winter' ORDER BY id DESC LIMIT 1",
-        leagueId
+      if (auction.status !== "closed") return fail("Ferme le tour avant de le dépouiller.");
+      const pending = await prisma.$queryRawUnsafe<{ id: number; user_id: number; player_id: number; amount: number }[]>(
+        "SELECT id, user_id, player_id, amount FROM AUCTION_BID WHERE auction_id = ? AND round = ? AND status = 'pending'",
+        auction.id, auction.currentRound
       );
-      if (auction.length === 0) return NextResponse.json({ error: "Pas de mercato" }, { status: 400 });
-
-      const aId = Number(auction[0].id);
-      const round = Number(auction[0].current_round);
-
-      const bids = await prisma.$queryRawUnsafe<{
-        id: number; user_id: number; player_id: number; amount: number;
-      }[]>(
-        "SELECT id, user_id, player_id, amount FROM AUCTION_BID WHERE auction_id = ? AND round = ? AND status = 'pending' ORDER BY player_id, amount DESC",
-        aId, round
-      );
-
-      const byPlayer = new Map<number, typeof bids>();
-      bids.forEach((b) => {
-        const arr = byPlayer.get(Number(b.player_id)) ?? [];
-        arr.push(b);
-        byPlayer.set(Number(b.player_id), arr);
-      });
-
-      let wonCount = 0, lostCount = 0, tiedCount = 0;
-
-      for (const [, playerBids] of Array.from(byPlayer.entries())) {
-        const sorted = playerBids.sort((a, b) => Number(b.amount) - Number(a.amount));
-        const highest = Number(sorted[0].amount);
-        const topBids = sorted.filter((b) => Number(b.amount) === highest);
-
-        if (topBids.length === 1) {
-          await prisma.$executeRawUnsafe(
-            "UPDATE AUCTION_BID SET status = 'won' WHERE id = ?", Number(topBids[0].id)
-          );
-          wonCount++;
-          for (const b of sorted.slice(1)) {
-            await prisma.$executeRawUnsafe(
-              "UPDATE AUCTION_BID SET status = 'lost' WHERE id = ?", Number(b.id)
-            );
-            lostCount++;
-          }
-        } else {
-          for (const b of topBids) {
-            await prisma.$executeRawUnsafe(
-              "UPDATE AUCTION_BID SET status = 'tie' WHERE id = ?", Number(b.id)
-            );
-            tiedCount++;
-          }
-          for (const b of sorted.slice(topBids.length)) {
-            await prisma.$executeRawUnsafe(
-              "UPDATE AUCTION_BID SET status = 'lost' WHERE id = ?", Number(b.id)
-            );
-            lostCount++;
-          }
+      const outcome = resolveWinterRound(pending.map((b) => ({
+        id: Number(b.id), userId: Number(b.user_id), playerInId: Number(b.player_id), amount: Number(b.amount),
+      })));
+      await prisma.$transaction(async (tx) => {
+        for (const [id, status] of Array.from(outcome.entries())) {
+          await tx.$executeRawUnsafe("UPDATE AUCTION_BID SET status = ? WHERE id = ? AND status = 'pending'", status, id);
         }
-      }
-
-      // Transition auction status to 'resolved' so buttons can proceed to next round
-      await prisma.$executeRawUnsafe(
-        "UPDATE AUCTION SET status = 'resolved' WHERE id = ?",
-        aId
-      );
-
+      });
+      // TEAM (MyISAM) hors transaction : applyWinterTransfers est idempotent,
+      // un dépouillement interrompu se rejoue en relançant l'action (statut
+      // toujours 'closed' tant que le passage à 'tallied' n'a pas eu lieu).
+      const effectDay = await getWinterEffectDay();
+      const { applied, skipped } = await applyWinterTransfers(auction, auction.currentRound, effectDay);
+      await setStatus("tallied", "closed");
+      const counts = { won: 0, lost: 0, tie: 0 };
+      outcome.forEach((s) => { counts[s]++; });
       return NextResponse.json({
         ok: true,
-        message: `Tour ${round} resolu : ${wonCount} joueurs attribues, ${tiedCount} egalites, ${lostCount} encheres perdues`,
+        message: `Tour ${auction.currentRound} dépouillé : ${counts.won} transfert(s) gagné(s), ${counts.tie} mise(s) à égalité, ${counts.lost} perdue(s). ${applied} transfert(s) appliqué(s) aux effectifs à partir de la J${effectDay}.`
+          + (skipped.length ? ` Non appliqués : ${skipped.join(" ; ")}` : ""),
       });
     }
 
-    if (action === "resolve-tiebreak") {
-      const auction = await prisma.$queryRawUnsafe<{ id: number; current_round: number }[]>(
-        "SELECT id, current_round FROM AUCTION WHERE league_id = ? AND type = 'winter' ORDER BY id DESC LIMIT 1",
-        leagueId
+    if (action === "open-next") {
+      if (auction.status !== "tallied") return fail("Dépouille le tour en cours avant d'ouvrir le suivant.");
+      await prisma.$executeRawUnsafe(
+        "UPDATE AUCTION SET status = 'open', current_round = current_round + 1 WHERE id = ? AND status = 'tallied'",
+        auction.id
       );
-      if (auction.length === 0) return NextResponse.json({ error: "Pas de mercato" }, { status: 400 });
-
-      const aId = Number(auction[0].id);
-      const round = Number(auction[0].current_round);
-
-      const ties = await prisma.$queryRawUnsafe<{
-        id: number; user_id: number; player_id: number; amount: number;
-      }[]>(
-        "SELECT id, user_id, player_id, amount FROM AUCTION_BID WHERE auction_id = ? AND round = ? AND status = 'tie'",
-        aId, round
-      );
-
-      const tiesByPlayer = new Map<number, typeof ties>();
-      ties.forEach((b) => {
-        const arr = tiesByPlayer.get(Number(b.player_id)) ?? [];
-        arr.push(b);
-        tiesByPlayer.set(Number(b.player_id), arr);
-      });
-
-      let resolved = 0;
-      for (const [, playerTies] of Array.from(tiesByPlayer.entries())) {
-        const winnerIdx = Math.floor(Math.random() * playerTies.length);
-        for (let i = 0; i < playerTies.length; i++) {
-          const status = i === winnerIdx ? "won" : "lost";
-          await prisma.$executeRawUnsafe(
-            "UPDATE AUCTION_BID SET status = ? WHERE id = ?",
-            status, Number(playerTies[i].id)
-          );
-        }
-        resolved++;
-      }
-
-      // Check if there are still pending/tie bids remaining; if not, mark as resolved
-      const remaining = await prisma.$queryRawUnsafe<{ cnt: bigint }[]>(
-        "SELECT COUNT(*) as cnt FROM AUCTION_BID WHERE auction_id = ? AND round = ? AND status IN ('pending', 'tie')",
-        aId, round
-      );
-      if (Number(remaining[0]?.cnt ?? 0) === 0) {
-        await prisma.$executeRawUnsafe(
-          "UPDATE AUCTION SET status = 'resolved' WHERE id = ?",
-          aId
-        );
-      }
-
-      return NextResponse.json({
-        ok: true,
-        message: `${resolved} egalite(s) resolue(s) par tirage au sort`,
-      });
+      return NextResponse.json({ ok: true, message: `Tour ${auction.currentRound + 1} ouvert.` });
     }
 
     if (action === "close-auction") {
-      await prisma.$executeRawUnsafe(
-        "UPDATE AUCTION SET status = 'resolved' WHERE league_id = ? AND type = 'winter' AND status != 'resolved'",
-        leagueId
-      );
-      return NextResponse.json({ ok: true, message: "Mercato d'hiver termine" });
+      if (auction.status !== "tallied") {
+        const [p] = await prisma.$queryRawUnsafe<{ cnt: number }[]>(
+          "SELECT COUNT(*) as cnt FROM AUCTION_BID WHERE auction_id = ? AND round = ? AND status = 'pending'",
+          auction.id, auction.currentRound
+        );
+        if (Number(p?.cnt ?? 0) > 0) {
+          return fail("Des mises sont enregistrées sur le tour en cours : ferme-le et dépouille-le avant de terminer.");
+        }
+      }
+      await prisma.$executeRawUnsafe("UPDATE AUCTION SET status = 'resolved' WHERE id = ?", auction.id);
+      return NextResponse.json({
+        ok: true,
+        message: "Mercato d'hiver terminé. Pense à régler la fin du gel des jokers dans Configuration.",
+      });
     }
 
-    return NextResponse.json({ error: "Action inconnue" }, { status: 400 });
+    return fail("Action inconnue");
   } catch (e) {
-    return jsonError500("[mercato-hiver]", e, "Échec de l'opération mercato d'hiver");
+    return jsonError500("[admin/mercato-hiver]", e, "Échec de l'opération mercato d'hiver");
   }
 }

@@ -1,52 +1,69 @@
 "use client";
 
+// Console admin du mercato d'hiver (docs/regles-encheres.md §5).
+// Pendant un tour, les mises sont secrètes : on ne voit que qui a enregistré
+// une mise. Les mises d'un tour s'affichent une fois le tour dépouillé.
+
 import { useState, useEffect, useCallback } from "react";
-import { Snowflake, Loader2, Play, Square, CheckCircle, XCircle, ArrowRightLeft } from "lucide-react";
-
-interface AuctionData {
-  id: number;
-  leagueId: number;
-  status: string;
-  currentRound: number;
-  type: string;
-}
-
-interface Bid {
-  userId: number;
-  playerId: number;
-  playerName: string;
-  clubName: string;
-  amount: number;
-  status: string;
-  playerOutId: number | null;
-  playerOutName: string | null;
-}
+import { Snowflake, Loader2, Play, Square, CheckCircle, XCircle, RotateCcw } from "lucide-react";
 
 interface Participant {
   userId: number;
   userName: string;
-  rank: number;
-  totalPoints: number;
-  winterBudget: number;
-  assignedBudget?: number;
-  budgetRemaining?: number;
-  playersWon?: number;
+  rank: number | null;
+  totalPoints: number | null;
+  budget: number;
+  spent?: number;
+  remaining?: number;
+  transfers?: number;
+  hasSubmitted?: boolean | null;
+}
+
+interface BidView {
+  round: number;
+  userId: number;
+  userName: string;
+  playerInId: number;
+  playerInName: string;
+  playerOutName: string | null;
+  amount: number;
+  status: string;
+}
+
+interface AdminState {
+  auction: { id: number; status: string; currentRound: number } | null;
+  rankingMatchday: number | null;
+  publishedDay: number;
+  effectDay: number;
+  participants: Participant[];
+  publicBids: BidView[];
 }
 
 interface League {
-  id: number;
   dbId: number;
   name: string;
 }
 
+const STATUS_LABEL: Record<string, string> = {
+  open: "Tour ouvert",
+  closed: "Tour fermé, à dépouiller",
+  tallied: "Tour dépouillé",
+  resolved: "Mercato terminé",
+};
+
+const OUTCOME: Record<string, { label: string; cls: string }> = {
+  won: { label: "Gagnée", cls: "text-vert" },
+  lost: { label: "Perdue", cls: "text-rouge" },
+  tie: { label: "Égalité", cls: "text-blue-400" },
+};
+
 export default function MercatoHiverPage() {
   const [leagues, setLeagues] = useState<League[]>([]);
-  const [selectedLeague, setSelectedLeague] = useState(0);
-  const [auction, setAuction] = useState<AuctionData | null>(null);
-  const [bids, setBids] = useState<Bid[]>([]);
-  const [participants, setParticipants] = useState<Participant[]>([]);
+  const [leagueId, setLeagueId] = useState(0);
+  const [data, setData] = useState<AdminState | null>(null);
   const [loading, setLoading] = useState(false);
-  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(null);
 
   useEffect(() => {
     fetch("/api/admin/jokers/leagues")
@@ -55,62 +72,46 @@ export default function MercatoHiverPage() {
       .catch(() => {});
   }, []);
 
-  const fetchData = useCallback(async () => {
-    if (!selectedLeague) return;
+  const load = useCallback(async () => {
+    if (!leagueId) return;
     setLoading(true);
-    setMessage("");
     try {
-      const res = await fetch(`/api/admin/mercato-hiver?leagueId=${selectedLeague}`);
-      const data = await res.json();
-      if (data.error) {
-        setMessage(data.error);
-      } else {
-        setAuction(data.auction);
-        setBids(data.bids ?? []);
-        setParticipants(data.participants ?? []);
-      }
+      const res = await fetch(`/api/admin/mercato-hiver?leagueId=${leagueId}`);
+      const d = await res.json();
+      if (!res.ok) setMessage({ text: d.error ?? "Erreur de chargement", ok: false });
+      else setData(d);
     } catch {
-      setMessage("Erreur chargement");
+      setMessage({ text: "Erreur de chargement", ok: false });
     }
     setLoading(false);
-  }, [selectedLeague]);
+  }, [leagueId]);
 
-  useEffect(() => { fetchData(); }, [fetchData]);
+  useEffect(() => { setMessage(null); load(); }, [load]);
 
-  async function handleAction(action: string) {
-    const confirmMsg: Record<string, string> = {
-      create: "Ouvrir le mercato d'hiver ? Les budgets seront calculés d'après le classement actuel.",
-      open: "Ouvrir un nouveau tour d'enchères ?",
-      "close-round": "Fermer les enchères pour ce tour ?",
-      "resolve-round": "Résoudre le tour (attribuer les joueurs) ?",
-      "close-auction": "Terminer définitivement le mercato d'hiver ?",
-    };
-    if (confirmMsg[action] && !confirm(confirmMsg[action])) return;
-
-    setMessage("");
+  async function act(action: string, confirmText: string) {
+    if (!confirm(confirmText)) return;
+    setBusy(true);
+    setMessage(null);
     try {
       const res = await fetch("/api/admin/mercato-hiver", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, leagueId: selectedLeague }),
+        body: JSON.stringify({ action, leagueId }),
       });
-      const data = await res.json();
-      setMessage(data.message ?? data.error ?? "OK");
-      fetchData();
+      const d = await res.json();
+      setMessage({ text: d.message ?? d.error ?? "OK", ok: res.ok && !!d.ok });
     } catch {
-      setMessage("Erreur");
+      setMessage({ text: "Erreur réseau", ok: false });
     }
+    setBusy(false);
+    load();
   }
 
-  // Group bids by player
-  const bidsByPlayer = new Map<number, Bid[]>();
-  bids.forEach((b) => {
-    const arr = bidsByPlayer.get(b.playerId) ?? [];
-    arr.push(b);
-    bidsByPlayer.set(b.playerId, arr);
-  });
-
-  const participantNames = new Map(participants.map((p) => [p.userId, p.userName]));
+  const a = data?.auction ?? null;
+  const active = a && a.status !== "resolved";
+  const submittedCount = data?.participants.filter((p) => p.hasSubmitted).length ?? 0;
+  const rounds = Array.from(new Set((data?.publicBids ?? []).map((b) => b.round))).sort((x, y) => y - x);
+  const btn = "h-9 px-4 rounded text-sm flex items-center gap-2 disabled:opacity-40";
 
   return (
     <div className="space-y-6 max-w-5xl">
@@ -119,167 +120,182 @@ export default function MercatoHiverPage() {
           <Snowflake className="w-6 h-6 text-blue-400" />
           Mercato d&apos;hiver
         </h1>
-        <p className="text-sm text-muted">Renforcement des effectifs en milieu de saison (1 IN = 1 OUT)</p>
+        <p className="text-sm text-muted">
+          1 IN = 1 OUT, budget selon le classement, tours ouverts et fermés à la main. Règles : section 5 du règlement des enchères.
+        </p>
         <p className="text-xs text-muted mt-1">
-          Les jokers sont gelés pendant le mercato d&apos;hiver : les dates du gel se règlent dans{" "}
-          <a href="/admin/config" className="text-gold hover:underline">Configuration → Mercato d&apos;hiver</a>
-          {" "}(bannière automatique sur le site 7 jours avant le début).
+          Journée de classement et gel des jokers :{" "}
+          <a href="/admin/config" className="text-gold hover:underline">Configuration → Mercato d&apos;hiver</a>.
         </p>
       </div>
 
-      {/* League selector */}
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-4">
         <select
-          value={selectedLeague}
-          onChange={(e) => setSelectedLeague(Number(e.target.value))}
+          value={leagueId}
+          onChange={(e) => setLeagueId(Number(e.target.value))}
           className="bg-surface-2 border border-white/[0.07] rounded px-3 py-2 text-sm text-white focus:outline-none focus:border-blue-400"
         >
-          <option value={0}>Selectionner une ligue</option>
-          {leagues.map((l) => (
-            <option key={l.dbId} value={l.dbId}>{l.name}</option>
-          ))}
+          <option value={0}>Sélectionner une ligue</option>
+          {leagues.map((l) => <option key={l.dbId} value={l.dbId}>{l.name}</option>)}
         </select>
-
-        {auction && (
-          <div className="flex items-center gap-2">
-            <span className={`text-xs px-2 py-1 rounded ${
-              auction.status === "open" ? "bg-vert/20 text-vert" :
-              auction.status === "closed" ? "bg-blue-400/20 text-blue-400" :
-              "bg-muted/20 text-muted"
-            }`}>
-              {auction.status === "open" ? "Tour ouvert" :
-               auction.status === "closed" ? "Tour ferme" : "Termine"}
-            </span>
-            <span className="text-sm text-white">Tour {auction.currentRound}</span>
-          </div>
+        {a && (
+          <span className="text-sm text-white">
+            Tour {a.currentRound} · <span className="text-blue-400">{STATUS_LABEL[a.status] ?? a.status}</span>
+          </span>
         )}
       </div>
 
       {message && (
-        <div className={`px-4 py-2 rounded text-sm ${message.includes("Erreur") || message.includes("deja") ? "bg-rouge/10 text-rouge" : "bg-vert/10 text-vert"}`}>
-          {message}
+        <div className={`px-4 py-2 rounded text-sm ${message.ok ? "bg-vert/10 text-vert" : "bg-rouge/10 text-rouge"}`}>
+          {message.text}
         </div>
       )}
 
-      {loading ? (
+      {loading && !data ? (
         <div className="flex justify-center py-12"><Loader2 className="w-6 h-6 animate-spin text-blue-400" /></div>
-      ) : selectedLeague > 0 && (
+      ) : leagueId > 0 && data && (
         <>
-          {/* Action buttons */}
-          <div className="flex gap-3">
-            {!auction && participants.length > 0 && (
-              <button onClick={() => handleAction("create")} className="h-9 px-4 bg-blue-500 text-white rounded text-sm flex items-center gap-2 hover:bg-blue-500/80">
+          <div className="text-xs text-muted space-y-0.5">
+            <p>
+              Classement du budget : {data.rankingMatchday ? `J${data.rankingMatchday}` : <span className="text-rouge">non réglé en Configuration</span>}
+              {" "}· dernière journée publiée : J{data.publishedDay}
+            </p>
+            <p>Un tour dépouillé maintenant s&apos;applique aux effectifs à partir de la J{data.effectDay}.</p>
+          </div>
+
+          <div className="flex flex-wrap gap-3">
+            {!active && (
+              <button
+                disabled={busy || !data.rankingMatchday}
+                onClick={() => act("create", `Ouvrir le mercato d'hiver (tour 1) ? Les budgets sont figés sur le classement J${data.rankingMatchday}.`)}
+                className={`${btn} bg-blue-500 text-white hover:bg-blue-500/80`}
+              >
                 <Snowflake className="w-4 h-4" /> Ouvrir le mercato d&apos;hiver
               </button>
             )}
-            {(auction?.status === "resolved" || auction?.status === "closed") && (
-              <button onClick={() => handleAction("open")} className="h-9 px-4 bg-vert text-white rounded text-sm flex items-center gap-2 hover:bg-vert/80">
-                <Play className="w-4 h-4" /> Ouvrir tour suivant
-              </button>
-            )}
-            {auction?.status === "open" && (
-              <button onClick={() => handleAction("close-round")} className="h-9 px-4 bg-blue-400 text-night rounded text-sm flex items-center gap-2 hover:bg-blue-400/80">
+            {a?.status === "open" && (
+              <button
+                disabled={busy}
+                onClick={() => act("close-round", `Fermer le tour ${a.currentRound} ? Plus personne ne pourra modifier sa mise.`)}
+                className={`${btn} bg-blue-400 text-night hover:bg-blue-400/80`}
+              >
                 <Square className="w-4 h-4" /> Fermer le tour
               </button>
             )}
-            {auction?.status === "closed" && (
+            {a?.status === "closed" && (
               <>
-                <button onClick={() => handleAction("resolve-round")} className="h-9 px-4 bg-blue-400 text-night rounded text-sm flex items-center gap-2 hover:bg-blue-400/80">
-                  <CheckCircle className="w-4 h-4" /> Resoudre le tour
+                <button
+                  disabled={busy}
+                  onClick={() => act("resolve-round", `Dépouiller le tour ${a.currentRound} ? Les transferts gagnés s'appliquent aux effectifs à partir de la J${data.effectDay}. Action irréversible.`)}
+                  className={`${btn} bg-vert text-white hover:bg-vert/80`}
+                >
+                  <CheckCircle className="w-4 h-4" /> Dépouiller le tour
                 </button>
-                <button onClick={() => handleAction("resolve-tiebreak")} className="h-9 px-4 bg-surface-2 border border-blue-400/30 text-blue-400 rounded text-sm flex items-center gap-2 hover:bg-blue-400/10">
-                  Tirage au sort (egalites)
+                <button
+                  disabled={busy}
+                  onClick={() => act("reopen-round", `Rouvrir le tour ${a.currentRound} aux mises ?`)}
+                  className={`${btn} bg-surface-2 border border-white/[0.07] text-muted hover:text-white`}
+                >
+                  <RotateCcw className="w-4 h-4" /> Rouvrir le tour
                 </button>
               </>
             )}
-            {(auction?.status === "closed" || auction?.status === "resolved") && (
-              <button onClick={() => handleAction("close-auction")} className="h-9 px-4 bg-rouge text-white rounded text-sm flex items-center gap-2 hover:bg-rouge/80">
+            {a?.status === "tallied" && (
+              <button
+                disabled={busy}
+                onClick={() => act("open-next", `Ouvrir le tour ${a.currentRound + 1} ?`)}
+                className={`${btn} bg-vert text-white hover:bg-vert/80`}
+              >
+                <Play className="w-4 h-4" /> Ouvrir le tour {a.currentRound + 1}
+              </button>
+            )}
+            {active && (
+              <button
+                disabled={busy}
+                onClick={() => act("close-auction", "Terminer définitivement le mercato d'hiver ? Plus aucun tour ne pourra être ouvert.")}
+                className={`${btn} bg-rouge/80 text-white hover:bg-rouge`}
+              >
                 <XCircle className="w-4 h-4" /> Terminer le mercato
               </button>
             )}
           </div>
 
-          {/* Participants with budget */}
           <div>
-            <h3 className="text-sm font-medium text-white mb-3">
-              Participants &mdash; Budgets {auction ? "attribues" : "prevus"} (classement actuel)
+            <h3 className="text-sm font-medium text-white mb-2">
+              Participants · budgets {a ? "attribués" : `prévus (classement J${data.rankingMatchday ?? "?"})`}
+              {a && (a.status === "open" || a.status === "closed") && (
+                <span className="text-muted font-normal"> · {submittedCount}/{data.participants.length} ont enregistré une mise</span>
+              )}
             </h3>
-            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {participants.map((p) => {
-                const budget = p.assignedBudget ?? p.winterBudget;
-                const remaining = p.budgetRemaining ?? budget;
-                const won = p.playersWon ?? 0;
-                return (
-                  <div key={p.userId} className="bg-surface rounded-lg border border-white/[0.07] px-4 py-3">
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm text-white font-medium">{p.userName}</span>
-                      <span className="text-[10px] text-muted">#{p.rank} &middot; {p.totalPoints} pts</span>
-                    </div>
-                    <div className="flex justify-between mt-1.5 text-xs text-muted">
-                      <span>Budget : <span className="text-blue-400 font-medium">{budget} pts</span></span>
-                      {auction && (
-                        <span>
-                          Reste : <span className={remaining <= 0 ? "text-rouge" : "text-vert"}>{remaining}</span>
-                          {won > 0 && <span className="ml-2 text-vert">{won} recrute{won > 1 ? "s" : ""}</span>}
-                        </span>
+            <div className="bg-surface rounded-lg border border-white/[0.07] overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-[10px] uppercase tracking-wider text-muted border-b border-white/[0.07]">
+                    <th className="text-left px-3 py-2">Rang</th>
+                    <th className="text-left px-3 py-2">Participant</th>
+                    <th className="text-right px-3 py-2">Pts J{data.rankingMatchday ?? "?"}</th>
+                    <th className="text-right px-3 py-2">Budget</th>
+                    {a && <th className="text-right px-3 py-2">Dépensé</th>}
+                    {a && <th className="text-right px-3 py-2">Reste</th>}
+                    {a && <th className="text-right px-3 py-2">Transferts</th>}
+                    {a && (a.status === "open" || a.status === "closed") && <th className="text-right px-3 py-2">Mise du tour</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.participants.map((p) => (
+                    <tr key={p.userId} className="border-b border-white/[0.04]">
+                      <td className="px-3 py-1.5 text-muted">{p.rank ?? "-"}</td>
+                      <td className="px-3 py-1.5 text-white">{p.userName}</td>
+                      <td className="px-3 py-1.5 text-right text-muted tabular-nums">{p.totalPoints ?? "-"}</td>
+                      <td className="px-3 py-1.5 text-right text-blue-400 tabular-nums">{p.budget}</td>
+                      {a && <td className="px-3 py-1.5 text-right tabular-nums">{p.spent}</td>}
+                      {a && <td className="px-3 py-1.5 text-right tabular-nums">{p.remaining}</td>}
+                      {a && <td className="px-3 py-1.5 text-right tabular-nums">{p.transfers}</td>}
+                      {a && (a.status === "open" || a.status === "closed") && (
+                        <td className={`px-3 py-1.5 text-right text-xs ${p.hasSubmitted ? "text-vert" : "text-muted"}`}>
+                          {p.hasSubmitted ? "Enregistrée" : "Aucune"}
+                        </td>
                       )}
-                    </div>
-                    {auction && (
-                      <div className="mt-1.5 h-1 bg-surface-2 rounded-full overflow-hidden">
-                        <div
-                          className="h-full bg-blue-400 rounded-full transition-all"
-                          style={{ width: `${budget > 0 ? ((budget - remaining) / budget) * 100 : 0}%` }}
-                        />
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </div>
 
-          {/* Current round bids */}
-          {bids.length > 0 && (
-            <div>
-              <h3 className="text-sm font-medium text-white mb-3">Encheres du tour {auction?.currentRound}</h3>
-              <div className="bg-surface rounded-lg border border-white/[0.07] overflow-hidden">
-                <div className="grid grid-cols-[1fr_8rem_8rem_5rem_5rem] gap-1 px-4 py-2 text-[9px] uppercase tracking-wider text-muted border-b border-white/[0.07]">
-                  <span>Joueur IN</span>
-                  <span>Joueur OUT</span>
-                  <span>Participant</span>
-                  <span className="text-right">Mise</span>
-                  <span className="text-right">Statut</span>
-                </div>
-                {Array.from(bidsByPlayer.entries()).map(([playerId, playerBids]) => (
-                  playerBids.map((b, i) => (
-                    <div
-                      key={`${playerId}-${b.userId}`}
-                      className={`grid grid-cols-[1fr_8rem_8rem_5rem_5rem] gap-1 px-4 py-2 items-center border-b border-white/[0.04] text-sm ${
-                        b.status === "won" ? "bg-vert/5" : b.status === "tie" ? "bg-blue-400/5" : b.status === "lost" ? "bg-rouge/5 opacity-50" : ""
-                      }`}
-                    >
-                      {i === 0 ? (
-                        <span className="text-white flex items-center gap-1.5">
-                          <ArrowRightLeft className="w-3.5 h-3.5 text-blue-400 shrink-0" />
-                          {b.playerName} <span className="text-[10px] text-muted">({b.clubName.split(" ")[0]})</span>
-                        </span>
-                      ) : (
-                        <span></span>
-                      )}
-                      <span className="text-xs text-muted truncate">{b.playerOutName ?? "-"}</span>
-                      <span className="text-xs text-muted">{participantNames.get(b.userId) ?? b.userId}</span>
-                      <span className="text-right text-blue-400 font-medium tabular-nums">{b.amount}</span>
-                      <span className={`text-right text-xs ${
-                        b.status === "won" ? "text-vert" : b.status === "tie" ? "text-blue-400" : b.status === "lost" ? "text-rouge" : "text-muted"
-                      }`}>
-                        {b.status === "won" ? "Gagne" : b.status === "tie" ? "Egalite" : b.status === "lost" ? "Perdu" : "En attente"}
-                      </span>
-                    </div>
-                  ))
-                ))}
+          {rounds.map((round) => (
+            <div key={round}>
+              <h3 className="text-sm font-medium text-white mb-2">Tour {round} · toutes les mises (publiques)</h3>
+              <div className="bg-surface rounded-lg border border-white/[0.07] overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="text-[10px] uppercase tracking-wider text-muted border-b border-white/[0.07]">
+                      <th className="text-left px-3 py-2">Entrant</th>
+                      <th className="text-left px-3 py-2">Participant</th>
+                      <th className="text-left px-3 py-2">Sortant</th>
+                      <th className="text-right px-3 py-2">Pts</th>
+                      <th className="text-right px-3 py-2">Issue</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.publicBids
+                      .filter((b) => b.round === round)
+                      .map((b) => (
+                        <tr key={`${b.userId}-${b.playerInId}`} className={`border-b border-white/[0.04] ${b.status === "won" ? "bg-vert/5" : ""}`}>
+                          <td className="px-3 py-1.5 text-white">{b.playerInName}</td>
+                          <td className="px-3 py-1.5 text-muted">{b.userName}</td>
+                          <td className="px-3 py-1.5 text-muted">{b.playerOutName ?? "-"}</td>
+                          <td className="px-3 py-1.5 text-right text-blue-400 tabular-nums">{b.amount}</td>
+                          <td className={`px-3 py-1.5 text-right text-xs ${OUTCOME[b.status]?.cls ?? "text-muted"}`}>
+                            {OUTCOME[b.status]?.label ?? b.status}
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
               </div>
             </div>
-          )}
+          ))}
         </>
       )}
     </div>

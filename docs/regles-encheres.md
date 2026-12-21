@@ -96,9 +96,47 @@ Les résultats du tour sont notifiés à chaque participant par email ET consult
 
 La phase se termine quand tous les participants ont atteint 13 joueurs valides dans leur effectif. Si un participant termine le dernier tour avec moins de 13 joueurs (cas extrême après pénalités cumulées), son équipe est complétée d'office par l'administrateur de la ligue avec des joueurs disponibles, au prix unitaire de 1 point chacun.
 
-## 5. Mercato d'hiver (rappel hors scope août)
+## 5. Mercato d'hiver
 
-Le mercato d'hiver utilise un mécanisme différent : budget inversement proportionnel au classement à la journée 19, avec un seul tour d'enchères et un nombre limité de transferts. À implémenter dans un module séparé du mercato d'été. Spec détaillée à produire avant décembre 2026.
+Spec arrêtée le 2026-12-21 (réponses de Pierre, relayées par Julien). Module séparé du mercato d'été : `src/lib/winter-mercato-core.ts` (règles pures), `/api/mercato-hiver` (participant), `/api/admin/mercato-hiver` (admin).
+
+### 5.1 Budget
+
+- Chaque participant reçoit un budget fixé à l'ouverture du mercato, selon son classement à la journée choisie dans Admin > Configuration > Mercato d'hiver (« Journée de classement (budget) »). Pour 2026-2027 : J14.
+- Barème : 1er = 10 pts, puis +2 pts par rang (2e = 12, 3e = 14, etc.).
+- Deux participants à égalité de points au classement reçoivent le même budget (rang partagé) ; le suivant prend le rang qui suit le groupe (deux 3e à 14 pts, puis un 5e à 18 pts).
+- Le budget sert pour tout le mercato. Les points d'une mise perdue ou d'une égalité sont récupérés au tour suivant ; seules les acquisitions consomment du budget.
+
+### 5.2 Tours
+
+- L'admin ouvre chaque tour à la main, en avance, aux dates annoncées (2026-2027 : 01/01, 13/01, 20/01, 27/01, 03/02). Pas d'heure butoir : l'admin ferme le tour à la main.
+- Le nombre de tours est libre (5 au plus prévus). L'admin termine le mercato dès que tout le monde a fini.
+
+### 5.3 Mise
+
+- Une mise est une liste de transferts : pour chaque joueur recruté, un montant (entier ≥ 1) et un joueur de l'effectif à libérer (1 IN = 1 OUT).
+- Pas de limite au nombre de transferts : on mise tant qu'il reste du budget.
+- La mise est enregistrée comme mise active à chaque sauvegarde. Le participant la modifie ou la retire autant de fois qu'il veut jusqu'à la fermeture du tour. La dernière sauvegarde fait foi.
+- Refus à l'enregistrement si :
+  - le total de la mise dépasse le budget restant ;
+  - le joueur recruté n'est pas libre dans la ligue, ou figure deux fois dans la mise ;
+  - le joueur à libérer n'est pas dans l'effectif du participant, ou figure sur plus d'une ligne de la mise ;
+  - un quota d'effectif peut être franchi (1 gardien, 3 à 6 défenseurs, 3 à 6 milieux, 1 à 4 attaquants). Le poste du recruté est libre (un défenseur contre un attaquant est permis), mais le quota doit tenir quelle que soit la combinaison de lignes gagnées ou perdues au dépouillement.
+
+### 5.4 Dépouillement
+
+- Pour chaque joueur, la mise la plus haute l'emporte. Égalité au plus haut montant : personne ne l'obtient, les points sont rendus et le joueur reste libre pour le tour suivant.
+- Chaque transfert gagné s'applique à l'effectif à la journée qui suit le dépouillement (même règle de journée d'effet que les jokers : clôture à 18h la veille du premier match). Le recruté joue cette journée, le joueur libéré compte ses points jusqu'à la journée précédente. Les tours sont placés juste avant les journées de championnat pour cette raison.
+- Un joueur libéré est misable par tous dès le tour suivant. Un joueur recruté cet hiver peut être libéré à un tour suivant.
+
+### 5.5 Visibilité
+
+- Pendant un tour, les mises sont secrètes pour tous, admins compris : la console admin indique seulement qui a enregistré une mise.
+- Après le dépouillement d'un tour, toutes ses mises sont publiques pour les membres de la ligue : joueurs entrants et sortants, points misés, issue (gagnée, perdue, égalité).
+
+### 5.6 Jokers
+
+Les jokers sont gelés pendant le mercato d'hiver. L'admin règle la fin du gel dans Admin > Configuration pour qu'ils rouvrent à la fin du mercato.
 
 ## 6. Différences avec le règlement papier historique
 
@@ -126,3 +164,4 @@ Le règlement historique complet (toutes sections, pas seulement enchères) est 
 | 2026-08-10 | Garde-fou ferme à la soumission : refus (participant ET saisie admin) si acquis conservés + joueurs de la mise > 13, si le total de la mise dépasse le budget restant (acquisitions déduites, report des mises perdues/égalités inclus), ou si un maximum de ligne est dépassé acquis compris (GK > 1, DEF > 6, MIL > 6, ATT > 4). Les minima de ligne (≥3 DEF, ≥3 MIL, ≥1 ATT) et la mise incomplète restent des avertissements non bloquants, exigibles seulement en fin de phase. Les mises en attente non conformes au moment du déploiement restent valides (pas d'effet rétroactif) ; les admins peuvent demander une re-soumission. | L'acceptation des mises non conformes (pénalité au dépouillement) datait du monde asynchrone/xls ; sur la plateforme le refus immédiat évite des pénalités subies. Décision Julien après le cas réel « 14 joueurs / 131 pts » du tour 1 L2, amendée le même jour pour rendre les maxima de ligne également bloquants. Pas de changement stratégique : le règlement comptait déjà les misés (acquis inclus). |
 | 2026-08-10 | Visibilité des mises : PENDANT les tours, seules les acquisitions sont publiques (le battu voit qui a obtenu le joueur et à quel prix ; le vainqueur ne voit pas qui il a battu). À la CLÔTURE de la phase d'enchères, dépouillement intégral public : toutes les mises de tous les tours (noms, montants, issues), consultables dans l'onglet Résultats (« grand déballage »). | Révéler les mises perdues en cours de phase renseignerait chacun sur les cibles et budgets des autres pour les tours suivants ; en fin de phase l'information n'a plus de valeur stratégique, seulement une valeur de chambrage (décision Julien, demande de Laurent). |
 | 2026-08-12 | Mise incomplète et brouillon : la soumission PARTICIPANT est refusée tant que acquis conservés + mise ≠ 13 joueurs. L'avancement du panier est auto-sauvegardé en brouillon serveur (AUCTION_BID status='draft') : il survit au rechargement, est remplacé à chaque modification, est consommé par la soumission finale et purgé au dépouillement. Un brouillon n'est ni visible de l'admin ni compté comme soumission ; non soumis à la clôture, il ne vaut aucune mise (bandeau explicite au participant). La saisie admin garde le droit d'enregistrer une mise incomplète (pénalité 3.2.c au dépouillement), comme elle ignore déjà la deadline. Miser sous le budget restant reste libre (§5). | Des participants soumettaient une mise incomplète en croyant « sauvegarder » leur avancement (ex. en attendant la création d'un joueur de légion étrangère) et prenaient la pénalité 3.2.c au dépouillement. Le brouillon donne un vrai support de sauvegarde, le refus ferme rend « Soumettre » sans ambiguïté (décision Julien). |
+| 2026-12-21 | Mercato d'hiver : spec §5 arrêtée (budget au classement de la journée configurée, tours ouverts et fermés à la main, transferts illimités dans le budget, égalité = personne, poste libre mais quotas d'effectif tenus dès la mise, sortant unique par mise, effet à la journée suivante, mises publiques après chaque dépouillement). Remplace l'ancien rappel (J19, tour unique, transferts limités) et retire le tirage au sort du module hiver. | Réponses de Pierre du 2026-12-21. J19 tombe après le dernier tour du calendrier 2026-2027. La visibilité diffère de l'été : en hiver chaque transfert est immédiatement appliqué, rien ne reste à cacher entre deux tours (décision Pierre). Égalité de points au classement : budget partagé, choix par défaut de Julien en l'absence de réponse. |

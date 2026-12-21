@@ -4,7 +4,6 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { isDeadlinePassed, deadlineErrorMessage } from "@/lib/auction-deadline";
 import { isMember } from "@/lib/auction-membership";
-import { findAlreadyWonByOther, findAlreadyWonBySelf } from "@/lib/auction-already-won";
 import { findDuplicatePlayerIds } from "@/lib/auction-duplicate-bids";
 import { validateSummerBids } from "@/lib/auction-validation";
 import { findIncompleteSubmissionError } from "@/lib/auction-hard-limits";
@@ -42,19 +41,22 @@ export async function GET(request: Request) {
     round_deadline: auction[0].round_deadline ? new Date(auction[0].round_deadline) : null,
   };
 
-  const isWinter = a.type === "winter";
-
-  // Determine budget: for winter, read from AUCTION_BUDGET; for summer, use budget_per_user
-  let userBudgetTotal = a.budget_per_user;
-  if (isWinter) {
-    const budgetRows = await prisma.$queryRawUnsafe<{ budget: number }[]>(
-      "SELECT budget FROM AUCTION_BUDGET WHERE auction_id = ? AND user_id = ?",
-      a.id, userId
-    );
-    if (budgetRows.length > 0) {
-      userBudgetTotal = Number(budgetRows[0].budget);
-    }
+  // Mercato d'hiver : module séparé (/api/mercato-hiver, §5 du règlement).
+  // Cette route ne renvoie que l'état pour que la page aiguille vers l'UI hiver.
+  if (a.type === "winter") {
+    return NextResponse.json({
+      auction: {
+        id: a.id,
+        status: a.status,
+        currentRound: a.current_round,
+        isOpen: a.status === "open",
+        type: a.type,
+        roundDeadline: null,
+      },
+    });
   }
+
+  const userBudgetTotal = a.budget_per_user;
 
   // My spent budget (won bids)
   const [spentRow] = await prisma.$queryRawUnsafe<{ total: number }[]>(
@@ -103,40 +105,6 @@ export async function GET(request: Request) {
     a.id, userId
   );
 
-  // For winter: get current squad (for player_out selector)
-  let squad: { playerId: number; playerName: string; position: string; clubName: string }[] = [];
-  if (isWinter) {
-    const currentDay = (await prisma.score.findFirst({ orderBy: { day: "desc" } }))?.day ?? 1;
-    const teamMembers = await prisma.$queryRawUnsafe<{
-      player_id: number; fname: string; lname: string; position: string; club_name: string;
-    }[]>(
-      `SELECT t.ID_PLAYER as player_id, p.FNAME as fname, p.LNAME as lname, p.POSITION as position, c.NAME as club_name
-       FROM TEAM t
-       JOIN PLAYER p ON t.ID_PLAYER = p.ID_PLAYER
-       JOIN CLUB c ON p.ID_CLUB = c.ID_CLUB
-       WHERE t.ID_LEAGUE = ? AND t.ID_USER = ? AND t.DAY_FIRST <= ? AND t.DAY_LAST >= ?
-       ORDER BY p.POSITION, p.LNAME`,
-      leagueId, userId, currentDay, currentDay
-    );
-
-    // Exclude players already released in won winter bids
-    const releasedIds = new Set<number>();
-    const wonBidsWithOut = await prisma.$queryRawUnsafe<{ player_out_id: number }[]>(
-      "SELECT player_out_id FROM AUCTION_BID WHERE auction_id = ? AND user_id = ? AND status = 'won' AND player_out_id IS NOT NULL",
-      a.id, userId
-    );
-    wonBidsWithOut.forEach((b) => releasedIds.add(Number(b.player_out_id)));
-
-    squad = teamMembers
-      .filter((m) => !releasedIds.has(Number(m.player_id)))
-      .map((m) => ({
-        playerId: Number(m.player_id),
-        playerName: `${m.fname} ${m.lname}`.trim(),
-        position: m.position,
-        clubName: m.club_name,
-      }));
-  }
-
   return NextResponse.json({
     auction: {
       id: Number(a.id),
@@ -148,7 +116,7 @@ export async function GET(request: Request) {
     },
     budget,
     playersWon,
-    playersNeeded: isWinter ? 0 : a.players_per_user - playersWon,
+    playersNeeded: a.players_per_user - playersWon,
     myBids: myBids.map((b) => ({
       playerId: Number(b.player_id),
       playerName: `${b.fname} ${b.lname}`.trim(),
@@ -166,7 +134,6 @@ export async function GET(request: Request) {
       position: p.position,
       amount: Number(p.amount),
     })),
-    ...(isWinter ? { squad } : {}),
   });
 }
 
@@ -232,7 +199,9 @@ export async function POST(request: Request) {
     );
   }
 
-  const isWinter = a.type === "winter";
+  if (a.type === "winter") {
+    return NextResponse.json({ error: "Le mercato d'hiver se joue depuis son propre formulaire." }, { status: 400 });
+  }
 
   // NOTE (décision 2026-08-10) : le dépassement de budget, l'excès de joueurs
   // (>13 acquis + mise) et les maxima de ligne sont désormais REFUSÉS à la
@@ -262,9 +231,6 @@ export async function POST(request: Request) {
   // c'est son rôle. Il n'est JAMAIS lu par le dépouillement (status='pending'
   // uniquement) ni compté comme soumission côté admin.
   if (draft) {
-    if (isWinter) {
-      return NextResponse.json({ error: "Le brouillon n'est pas disponible au mercato d'hiver." }, { status: 400 });
-    }
     // Transaction + INSERT IGNORE (fix 2026-08-17) : le DELETE+INSERT nu se
     // faisait percuter par l'autosave suivant (débounce court, requêtes qui se
     // chevauchent) → 1062 sur unique_bid → 500, brouillon perdu (596 erreurs en
@@ -286,41 +252,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true, draft: true, message: "Brouillon enregistré" });
   }
 
-  if (isWinter) {
-    // For winter: validate each bid has a player_out_id
-    for (const bid of bids) {
-      if (!bid.playerOutId) {
-        return NextResponse.json({ error: "Chaque enchere doit designer un joueur sortant (1 IN = 1 OUT)" }, { status: 400 });
-      }
-    }
-
-    // B0 / B0b : joueur déjà attribué (à un autre ou à soi-même). Le mercato
-    // d'hiver ne passe PAS par validateSummerBids (pas de garde B1/B2-GK : la
-    // composition d'hiver suit la règle 1-IN/1-OUT). On rejoue ici les seules
-    // gardes pertinentes via les fonctions pures partagées.
-    if (bids.length > 0) {
-      const [bidPh, bidVs] = inParams(bids.map((b) => b.playerId));
-      const alreadyWon = await prisma.$queryRawUnsafe<{ player_id: number; user_id: number }[]>(
-        `SELECT player_id, user_id FROM AUCTION_BID
-         WHERE auction_id = ? AND status = 'won' AND player_id IN (${bidPh})`,
-        a.id, ...bidVs
-      );
-      const conflicts = findAlreadyWonByOther(bids, userId, alreadyWon);
-      if (conflicts.length > 0) {
-        return NextResponse.json(
-          { error: `Le joueur #${conflicts[0]} a déjà été attribué à un autre participant.` },
-          { status: 400 }
-        );
-      }
-      const selfConflicts = findAlreadyWonBySelf(bids, userId, alreadyWon);
-      if (selfConflicts.length > 0) {
-        return NextResponse.json(
-          { error: `Vous avez déjà acquis ce joueur, il est reporté automatiquement (règle 3.1 — aucune nouvelle mise nécessaire).` },
-          { status: 400 }
-        );
-      }
-    }
-  } else {
+  {
     // Enchères d'été : composition validée par la fonction PARTAGÉE
     // (B0/B0b/B1/B2-GK). Exactement les mêmes règles que la saisie admin
     // (src/lib/auction-validation.ts) — aucune duplication.
@@ -355,19 +287,11 @@ export async function POST(request: Request) {
       a.id, a.current_round, userId
     );
     for (const bid of bids) {
-      if (isWinter && bid.playerOutId) {
-        await tx.$executeRawUnsafe(
-          `INSERT INTO AUCTION_BID (auction_id, round, user_id, player_id, amount, status, player_out_id) VALUES (?, ?, ?, ?, ?, 'pending', ?)
-           ON DUPLICATE KEY UPDATE amount = VALUES(amount), status = 'pending', player_out_id = VALUES(player_out_id)`,
-          a.id, a.current_round, userId, bid.playerId, bid.amount, bid.playerOutId
-        );
-      } else {
-        await tx.$executeRawUnsafe(
-          `INSERT INTO AUCTION_BID (auction_id, round, user_id, player_id, amount, status) VALUES (?, ?, ?, ?, ?, 'pending')
-           ON DUPLICATE KEY UPDATE amount = VALUES(amount), status = 'pending'`,
-          a.id, a.current_round, userId, bid.playerId, bid.amount
-        );
-      }
+      await tx.$executeRawUnsafe(
+        `INSERT INTO AUCTION_BID (auction_id, round, user_id, player_id, amount, status) VALUES (?, ?, ?, ?, ?, 'pending')
+         ON DUPLICATE KEY UPDATE amount = VALUES(amount), status = 'pending'`,
+        a.id, a.current_round, userId, bid.playerId, bid.amount
+      );
     }
   });
 
