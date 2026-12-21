@@ -208,9 +208,10 @@ export async function POST(request: Request) {
   // soumission par validateSummerBids (garde-fou ferme). Les minima de ligne
   // et la mise incomplète restent des avertissements (pénalité au dépouillement).
 
-  // Validate amounts > 0
-  if (bids.some((b) => b.amount <= 0)) {
-    return NextResponse.json({ error: "Les mises doivent etre > 0" }, { status: 400 });
+  // Mises entières et > 0 : la colonne est un INT, MySQL arrondissait en silence
+  // une mise décimale après le contrôle de budget (code review 2026-12-21).
+  if (bids.some((b) => !Number.isInteger(b.amount) || b.amount <= 0)) {
+    return NextResponse.json({ error: "Les mises doivent etre des nombres entiers > 0" }, { status: 400 });
   }
 
   // B3 : garde serveur — une soumission ne peut pas contenir deux mises sur le

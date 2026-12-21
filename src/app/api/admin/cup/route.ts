@@ -3,6 +3,7 @@ import { jsonError500 } from "@/lib/api-error";
 import { prisma, inParams } from "@/lib/prisma";
 import { getCurrentSeasonKey, getSeasonFilters } from "@/lib/season";
 import { requireAdmin } from "@/lib/admin-auth";
+import { insertAndGetId } from "@/lib/insert-id";
 
 function nextPowerOf2(n: number): number {
   let p = 1;
@@ -141,12 +142,10 @@ export async function POST(request: Request) {
       const prelimCount = total - bracketSize / 2; // number of players needing prelim
 
       // Create cup
-      await prisma.$executeRawUnsafe(
+      const cupId = await insertAndGetId(
         "INSERT INTO CUP (name, season, status) VALUES ('Coupe de France', ?, 'active')",
         cupSeason
       );
-      const [cupRow] = await prisma.$queryRawUnsafe<{ id: number }[]>("SELECT LAST_INSERT_ID() as id");
-      const cupId = Number(cupRow.id);
 
       let roundIndex = 0;
       let position = 1;

@@ -55,6 +55,7 @@ interface ResultsData {
   selectedRound: number | null;
   budgetPerUser: number;
   playersPerUser: number;
+  seasonLabel?: string | null;
   budgetRemaining: number;
   playersWon: number;
   myAcquisitions: RoundAcquisition[];
@@ -218,7 +219,7 @@ export function ResultsSection({ leagueDbId }: { leagueDbId: number }) {
         <div className="bg-[#F5F2EB] rounded-xl px-4 pt-4 pb-5 shadow-[0_14px_34px_rgba(0,0,0,.4)]">
           <div className="flex items-baseline justify-between border-b-[1.5px] border-[#1A1A18] pb-2 mb-3">
             <span className="font-serif font-bold text-[18px] text-[#1A1A18]">Votre équipe</span>
-            <span className="font-serif italic text-[13px] text-[#7A6A2E]">2025 – 2026</span>
+            {data.seasonLabel && <span className="font-serif italic text-[13px] text-[#7A6A2E]">{data.seasonLabel}</span>}
           </div>
           {/* Sélecteur de tour pour voir les résultats tour par tour */}
           <div className="flex gap-2 flex-wrap mt-1 mb-4">

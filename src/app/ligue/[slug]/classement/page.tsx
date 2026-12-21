@@ -6,13 +6,9 @@ import { Crown, TrendingUp, TrendingDown, Target, Zap, CreditCard, Trophy } from
 import Link from "next/link";
 import { TopoJournee } from "@/components/classement/TopoJournee";
 import { notFound } from "next/navigation";
+import { getRecentForumExcerpts } from "@/lib/forum-recent";
 import type { Standing, Participant } from "@/lib/types";
 
-const forumExcerpts = [
-  { title: "Jokers 2025-2026", author: "DimitriS", excerpt: "hello apka auxerre out balerdi om in ..." },
-  { title: "Jokers 2025-2026", author: "tom p", excerpt: "Hello Jokers a jour pour la j25 Recap => Blek le roc : 2 jokers..." },
-  { title: "Résultats journée 24", author: "laurent", excerpt: "Magnifique, Quelle belle inspiration..." },
-];
 
 export default async function ClassementPage({
   params,
@@ -31,11 +27,12 @@ export default async function ClassementPage({
   const maxDay = await getCurrentMatchday();
   const selectedDay = dayParam ? Math.max(1, Math.min(maxDay, Number(dayParam))) : undefined;
 
-  const [standings, jokersMap, paymentsMap, recentJokers] = await Promise.all([
+  const [standings, jokersMap, paymentsMap, recentJokers, forumExcerpts] = await Promise.all([
     getLeagueStandings(league.dbId, selectedDay),
     getLeagueJokersRemaining(league.dbId),
     getLeaguePayments(league.dbId),
     getRecentJokers({ leagueDbId: league.dbId, limit: 5 }),
+    getRecentForumExcerpts(league.dbId, 3),
   ]);
   const currentMatchday = standings.currentDay;
   const dayOptions = Array.from({ length: maxDay }, (_, i) => maxDay - i);
@@ -288,7 +285,8 @@ export default async function ClassementPage({
           </Link>
         </div>
 
-        {/* Perles du forum - bigger */}
+        {/* Perles du forum : derniers messages réels du forum de la ligue */}
+        {forumExcerpts.length > 0 && (
         <div className="bg-surface rounded-lg border border-white/[0.07] overflow-hidden">
           <div className="bg-surface-2 px-4 py-3 border-b border-white/[0.07]">
             <h3 className="font-serif text-sm text-rouge">Perles du forum</h3>
@@ -296,7 +294,7 @@ export default async function ClassementPage({
           <div className="divide-y divide-white/[0.05]">
             {forumExcerpts.map((post, i) => (
               <div key={i} className="px-3 py-3">
-                <Link href={`/forum/${slug}`} className="text-xs text-gold hover:underline font-medium block mb-1.5">
+                <Link href={`/forum/topic/${post.topicId}`} className="text-xs text-gold hover:underline font-medium block mb-1.5">
                   {post.title}
                 </Link>
                 <p className="text-[11px] text-white/60 leading-relaxed">
@@ -307,6 +305,7 @@ export default async function ClassementPage({
             ))}
           </div>
         </div>
+        )}
 
         {/* Derniers jokers de la ligue */}
         {recentJokers.length > 0 && (

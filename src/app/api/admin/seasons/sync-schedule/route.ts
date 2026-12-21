@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
 import { seasonKeyFromLabel } from "@/lib/season-key";
 import { syncMatchSchedule } from "@/lib/match-schedule-sync";
+import { recordScheduleSync } from "@/lib/schedule-sync-health";
 
 // POST {seasonId} : synchronise le calendrier Ligue 1 (J1-J38) de la saison
 // depuis TheSportsDB. Déclenchable depuis l'admin, rejouable à volonté.
@@ -30,6 +31,7 @@ export async function POST(req: Request) {
     }
 
     const result = await syncMatchSchedule(seasonKey);
+    await recordScheduleSync(result.fetchErrors === 0);
 
     const message =
       result.fetchErrors > 0

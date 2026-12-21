@@ -8,6 +8,7 @@ import { getCurrentSeason } from "@/lib/season";
 import { buildPlayerSearchQuery } from "@/lib/admin-player-search";
 import { normalizePlayerName } from "@/lib/photo-sync";
 import { POSITIONS as VALID_POSITIONS } from "@/lib/player-position";
+import { insertAndGetId } from "@/lib/insert-id";
 
 // Club d'accueil des joueurs hors championnat (pari mercato historique :
 // miser sur un joueur pas encore arrivé en Ligue 1). Résolu par NOM et par
@@ -155,7 +156,7 @@ export async function POST(request: Request) {
       }
     }
 
-    await prisma.$executeRawUnsafe(
+    const newPlayerId = await insertAndGetId(
       "INSERT INTO PLAYER (ID_CLUB, FNAME, LNAME, POSITION, ID_SEASON) VALUES (?, ?, ?, ?, ?)",
       targetClubId,
       fname.trim(),
@@ -164,13 +165,9 @@ export async function POST(request: Request) {
       playerSeasonId
     );
 
-    const [row] = await prisma.$queryRawUnsafe<{ id: number }[]>(
-      "SELECT LAST_INSERT_ID() as id"
-    );
-
     return NextResponse.json({
       ok: true,
-      player: { id: Number(row.id), fname: fname.trim(), lname: lname.trim(), position, clubId: targetClubId },
+      player: { id: newPlayerId, fname: fname.trim(), lname: lname.trim(), position, clubId: targetClubId },
     });
   } catch (e) {
     return jsonError500("[players]", e, "Échec de la création du joueur");
