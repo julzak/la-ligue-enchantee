@@ -10,22 +10,24 @@ import { getRecentForumExcerpts } from "@/lib/forum-recent";
 import type { Standing, Participant } from "@/lib/types";
 
 
-export default async function ClassementPage({
-  params,
-  searchParams,
-}: {
-  params: { slug: string };
-  searchParams: Promise<{ day?: string }>;
-}) {
+export default async function ClassementPage(
+  props: {
+    params: Promise<{ slug: string }>;
+    searchParams: Promise<{ day?: string }>;
+  }
+) {
+  const params = await props.params;
   const { slug } = params;
-  const { day: dayParam } = await searchParams;
+  const { day: dayParam } = await props.searchParams;
   const league = await getLeagueBySlug(slug);
   if (!league) {
     notFound();
   }
 
   const maxDay = await getCurrentMatchday();
-  const selectedDay = dayParam ? Math.max(1, Math.min(maxDay, Number(dayParam))) : undefined;
+  // ?day= invalide (« abc ») : NaN faisait planter la requête Prisma -> journée courante.
+  const dayNum = Number(dayParam);
+  const selectedDay = dayParam && Number.isInteger(dayNum) ? Math.max(1, Math.min(maxDay, dayNum)) : undefined;
 
   const [standings, jokersMap, paymentsMap, recentJokers, forumExcerpts] = await Promise.all([
     getLeagueStandings(league.dbId, selectedDay),
