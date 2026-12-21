@@ -128,7 +128,7 @@ export async function GET(request: Request) {
   });
 }
 
-type Action = "create" | "close-round" | "reopen-round" | "resolve-round" | "open-next" | "close-auction";
+type Action = "create" | "close-round" | "reopen-round" | "resolve-round" | "open-next" | "close-auction" | "simulate-round" | "delete";
 
 export async function POST(request: Request) {
   const auth = await requireAdmin();
@@ -183,6 +183,47 @@ export async function POST(request: Request) {
       if (auction.status !== "closed") return fail("Le tour n'est pas fermé.");
       await setStatus("open", "closed");
       return NextResponse.json({ ok: true, message: `Tour ${auction.currentRound} rouvert.` });
+    }
+
+    // Test sans effet (demande Julien 2026-12-21, pour les essais de Pierre) :
+    // aperçu du dépouillement du tour fermé, AUCUNE écriture. Réservé au tour
+    // fermé pour ne pas révéler les mises pendant qu'on peut encore miser.
+    if (action === "simulate-round") {
+      if (auction.status !== "closed") return fail("Ferme le tour avant de simuler son dépouillement.");
+      const pendingViews = await loadWinterBids(auction.id, { rounds: [auction.currentRound], statuses: ["pending"] });
+      const ids = await prisma.$queryRawUnsafe<{ id: number; user_id: number; player_id: number; amount: number }[]>(
+        "SELECT id, user_id, player_id, amount FROM AUCTION_BID WHERE auction_id = ? AND round = ? AND status = 'pending'",
+        auction.id, auction.currentRound
+      );
+      const outcome = resolveWinterRound(ids.map((b) => ({
+        id: Number(b.id), userId: Number(b.user_id), playerInId: Number(b.player_id), amount: Number(b.amount),
+      })));
+      const byKey = new Map(ids.map((b) => [`${Number(b.user_id)}-${Number(b.player_id)}`, outcome.get(Number(b.id))]));
+      return NextResponse.json({
+        ok: true,
+        message: `Simulation du tour ${auction.currentRound} : rien n'a été écrit, les effectifs sont inchangés.`,
+        simulation: pendingViews.map((v) => ({ ...v, status: byKey.get(`${v.userId}-${v.playerInId}`) ?? "pending" })),
+        effectDay: await getWinterEffectDay(),
+      });
+    }
+
+    // Suppression d'un mercato de test : possible tant qu'aucun tour n'a été
+    // dépouillé (aucune écriture TEAM). Après un dépouillement, les effectifs
+    // ont changé : on ne supprime pas, on termine le mercato.
+    if (action === "delete") {
+      const [done] = await prisma.$queryRawUnsafe<{ cnt: number }[]>(
+        "SELECT COUNT(*) as cnt FROM AUCTION_BID WHERE auction_id = ? AND status IN ('won', 'lost', 'tie')",
+        auction.id
+      );
+      if (Number(done?.cnt ?? 0) > 0 || auction.status === "tallied") {
+        return fail("Un tour a déjà été dépouillé et les effectifs ont changé : ce mercato ne peut plus être supprimé.");
+      }
+      await prisma.$transaction([
+        prisma.$executeRawUnsafe("DELETE FROM AUCTION_BID WHERE auction_id = ?", auction.id),
+        prisma.$executeRawUnsafe("DELETE FROM AUCTION_BUDGET WHERE auction_id = ?", auction.id),
+        prisma.$executeRawUnsafe("DELETE FROM AUCTION WHERE id = ? AND type = 'winter'", auction.id),
+      ]);
+      return NextResponse.json({ ok: true, message: "Mercato d'hiver supprimé : mises et budgets effacés, aucun effectif touché." });
     }
 
     if (action === "resolve-round") {
