@@ -7,7 +7,7 @@ import {
   getUserById,
   getParticipantTeam,
   getCurrentMatchday,
-  getParticipantDayScores,
+  getRosterDayScores,
 } from "@/lib/db";
 import { MonEquipeContent } from "@/app/ligue/[slug]/mon-equipe/MonEquipeContent";
 
@@ -43,10 +43,13 @@ export default async function AdminEquipeUserPage({
   const dayParsed = dayStr ? Number(dayStr) : NaN;
   const targetDay = Number.isInteger(dayParsed) && dayParsed >= 1 ? dayParsed : currentDay;
 
-  const [team, lastDayScores] = await Promise.all([
-    getParticipantTeam(leagueDbId, userId, targetDay),
-    getParticipantDayScores(leagueDbId, userId, targetDay),
-  ]);
+  const team = await getParticipantTeam(leagueDbId, userId, targetDay);
+  // Le résumé « dernière journée » porte sur la dernière journée publiée,
+  // comme la page Mon équipe : avec la journée affichée (souvent à venir),
+  // il tombait à 0.
+  const lastDayScores = currentDay > 0
+    ? await getRosterDayScores(team.map((p) => p.playerId), currentDay)
+    : [];
 
   // Mode admin : pas de lock cote UI (le backend bypass deja la deadline
   // pour les admins editant une autre equipe). On laisse aussi la borne
