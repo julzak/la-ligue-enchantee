@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { requireAdmin } from "@/lib/admin-auth";
 import { getLeagues } from "@/lib/db";
 import { getJokerEffectDay, applyJokerSwap } from "@/lib/joker-day";
+import { withKeyLock } from "@/lib/keyed-mutex";
 import { postJokerToForum } from "@/lib/joker-forum";
 import { getJokerQuotaForUser } from "@/lib/joker-quota";
 
@@ -200,43 +201,48 @@ export async function POST(request: Request) {
       ? Math.floor(overrideDay)
       : (await getJokerEffectDay()).effectDay;
 
-    // Check joker limit (attribution par pot, cf src/lib/joker-quota-core.ts)
-    const { used, remaining } = await getJokerQuotaForUser(leagueId, userId);
+    // Même verrou par ligue que le geste participant (code review 2026-12-21, M1).
+    const locked = await withKeyLock(`joker:${leagueId}`, async (): Promise<NextResponse | null> => {
+      // Check joker limit (attribution par pot, cf src/lib/joker-quota-core.ts)
+      const { used, remaining } = await getJokerQuotaForUser(leagueId, userId);
 
-    if (remaining <= 0) {
-      return NextResponse.json({ error: `Plus de jokers disponibles (${used} deja utilisés, ${Math.max(0, remaining)} restant)` }, { status: 400 });
-    }
+      if (remaining <= 0) {
+        return NextResponse.json({ error: `Plus de jokers disponibles (${used} deja utilisés, ${Math.max(0, remaining)} restant)` }, { status: 400 });
+      }
 
-    // Validate: playerOut is in this user's squad — au jour d'effet (nextDay),
-    // pour fonctionner aussi en avant-saison (currentDay=0, effectif dès J1).
-    const outEntry = await prisma.team.findFirst({
-      where: {
-        leagueId, userId, playerId: playerOutId,
-        dayFirst: { lte: nextDay },
-        dayLast: { gte: nextDay },
-      },
+      // Validate: playerOut is in this user's squad — au jour d'effet (nextDay),
+      // pour fonctionner aussi en avant-saison (currentDay=0, effectif dès J1).
+      const outEntry = await prisma.team.findFirst({
+        where: {
+          leagueId, userId, playerId: playerOutId,
+          dayFirst: { lte: nextDay },
+          dayLast: { gte: nextDay },
+        },
+      });
+      if (!outEntry) {
+        return NextResponse.json({ error: "Ce joueur n'est pas dans l'effectif" }, { status: 400 });
+      }
+
+      // Validate: playerIn is free (not in any squad in this league) — au jour d'effet.
+      const taken = await prisma.team.findFirst({
+        where: {
+          leagueId,
+          playerId: playerInId,
+          dayFirst: { lte: nextDay },
+          dayLast: { gte: nextDay },
+        },
+      });
+      if (taken) {
+        return NextResponse.json({ error: "Ce joueur est déjà pris par un autre participant" }, { status: 400 });
+      }
+
+      await applyJokerSwap({
+        leagueId, userId, playerOutId, playerInId,
+        outDayFirst: outEntry.dayFirst, isSubs: outEntry.isSubs, effectDay: nextDay,
+      });
+      return null;
     });
-    if (!outEntry) {
-      return NextResponse.json({ error: "Ce joueur n'est pas dans l'effectif" }, { status: 400 });
-    }
-
-    // Validate: playerIn is free (not in any squad in this league) — au jour d'effet.
-    const taken = await prisma.team.findFirst({
-      where: {
-        leagueId,
-        playerId: playerInId,
-        dayFirst: { lte: nextDay },
-        dayLast: { gte: nextDay },
-      },
-    });
-    if (taken) {
-      return NextResponse.json({ error: "Ce joueur est déjà pris par un autre participant" }, { status: 400 });
-    }
-
-    await applyJokerSwap({
-      leagueId, userId, playerOutId, playerInId,
-      outDayFirst: outEntry.dayFirst, isSubs: outEntry.isSubs, effectDay: nextDay,
-    });
+    if (locked) return locked;
 
     // Get player names for confirmation
     const [playerOut, playerIn] = await Promise.all([

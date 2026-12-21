@@ -773,4 +773,7 @@ sur les conventions TheSportsDB.
 - [ ] H6 season-scope-audit : SCORE, STATS_USER, TEAM, scripts/
 - [x] M3 mercato d'hiver : rejeu sûr après coupure (lot 1)
 - [ ] Coupe 2025-2026 (id 4) encore « active » en base : bloquera la création de la coupe 2026-2027
-- [ ] M1-M11 (hors M3) et basses : voir le rapport
+- [x] H2 cause trouvée (2026-12-21) : Google répond « User location is not supported for the API use » (FAILED_PRECONDITION) à tout appel Gemini depuis le VPS. Pas un bug de code. Décision Julien à prendre : facturation sur le projet Google, autre région, ou rester sur le filet Claude
+- [x] Lot 2 : M1 verrou jokers, M2 éligibilité entrant, M4 compo (doublons + remise en place), perf (loading.tsx, bandeau en parallèle sans « J28 », logos 160 px + cache 7 jours), CLAUDE.md à jour
+- [ ] M5 force de /api/topo réservé aux admins
+- [ ] M1-M11 restants (M6, M7, M9 partiel, M10, M11) et basses : voir le rapport
