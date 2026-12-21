@@ -34,7 +34,7 @@ export function EmojiButton({ onSelect }: EmojiButtonProps) {
         <Smile className="w-5 h-5" />
       </button>
       {open && (
-        <div className="absolute bottom-10 right-0 z-50">
+        <div className="absolute top-full left-0 mt-2 z-50">
           <Picker
             data={data}
             onEmojiSelect={(emoji: { native: string }) => {
