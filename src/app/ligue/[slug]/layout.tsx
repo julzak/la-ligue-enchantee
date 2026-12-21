@@ -20,7 +20,9 @@ export default function LigueLayout({ children }: { children: React.ReactNode })
   );
 
   // Fetch current matchday + deadline from DB
-  const [currentMatchday, setCurrentMatchday] = useState(28);
+  // null tant que la deadline n'est pas chargée : avant, le bandeau affichait
+  // « Journée 28 » (valeur par défaut) le temps de la requête.
+  const [currentMatchday, setCurrentMatchday] = useState<number | null>(null);
   const [lockAt, setLockAt] = useState<Date>(() => {
     // Default: next Thursday midnight
     const now = new Date();
@@ -38,10 +40,9 @@ export default function LigueLayout({ children }: { children: React.ReactNode })
   const [auctionRound, setAuctionRound] = useState(0);
   const [auctionType, setAuctionType] = useState<string>("summer");
   useEffect(() => {
-    fetch(`/api/auction?leagueId=0&checkOnly=1`)
-      .catch(() => {});
-    // Check by fetching the league's auction status
-    async function checkState() {
+    // Deadline et enchère en parallèle (avant : en cascade, plus un appel
+    // /api/auction?leagueId=0 inutile ; code review 2026-12-21).
+    async function loadDeadline() {
       try {
         // Get current matchday + deadline
         const deadlineRes = await fetch("/api/admin/deadline");
@@ -52,6 +53,8 @@ export default function LigueLayout({ children }: { children: React.ReactNode })
           setLockDates(deadlineData.lockDates.map((d: string) => new Date(d)));
         }
       } catch {}
+    }
+    async function loadAuction() {
       try {
         // Check auction
         const leaguesRes = await fetch("/api/admin/jokers/leagues");
@@ -70,7 +73,8 @@ export default function LigueLayout({ children }: { children: React.ReactNode })
         }
       } catch {}
     }
-    checkState();
+    loadDeadline();
+    loadAuction();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug]);
 
@@ -94,7 +98,9 @@ export default function LigueLayout({ children }: { children: React.ReactNode })
     <>
       <Navbar />
       <div className="pt-[52px]">
-        <LockCountdown matchdayNumber={currentMatchday} lockAt={lockAt} lockDates={lockDates} isLocked={false} />
+        {currentMatchday !== null && (
+          <LockCountdown matchdayNumber={currentMatchday} lockAt={lockAt} lockDates={lockDates} isLocked={false} />
+        )}
 
         <JokersFreezeBanner />
 

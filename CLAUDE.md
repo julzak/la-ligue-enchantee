@@ -7,7 +7,7 @@ Fantasy football entre potes (~20 ans d'historique). Chronique IA "Lia" qui réd
 **Production : `https://ligueenchantee.com/` — VPS OVH.** Pas Vercel.
 
 - Migration depuis Vercel effectuée. Le domaine `la-ligue-enchantee.vercel.app` est OBSOLÈTE.
-- DB MySQL hébergée séparément sur une instance Scaleway (`51.15.205.26:3306`, db `ligueenc_v3`) — l'IP du VPS OVH est whitelistée côté Scaleway. Si une IP locale dev n'arrive plus à se connecter en TCP/3306, c'est un sujet de whitelist Scaleway, pas un sujet OVH.
+- DB MySQL sur le VPS OVH lui-même (`localhost:3306`, db `ligueenc_v3`), vérifié le 2026-12-21. Scaleway n'est plus utilisé (supprimé fin mars 2026).
 - Ne JAMAIS supposer Vercel ; ne pas régénérer de `vercel.json` ; ne pas mentionner les Vercel deploy URLs dans une suggestion d'action.
 
 ### Accès et deploy
@@ -32,7 +32,7 @@ Fantasy football entre potes (~20 ans d'historique). Chronique IA "Lia" qui réd
 - Next.js 14 (App Router), TypeScript, Tailwind, shadcn (v4 + Base UI)
 - Prisma + MySQL (driver `mysql2`)
 - NextAuth pour l'auth
-- Anthropic SDK + Google Gemini pour la synthèse Lia (`src/lib/topo.ts`) : `gemini-3.8-flash` primaire, repli `gemini-2.5-pro` puis `gemini-3.5-flash`, filet payant Claude Sonnet 5. OCR des notes L'Équipe (`scripts/process-matchday.ts`) : `gemini-3.8-flash`, repli `gemini-3.5-flash`. **Modèles stables uniquement, jamais de preview** (retrait possible sans préavis).
+- Anthropic SDK + Google Gemini pour la synthèse Lia (`src/lib/topo.ts`) : `gemini-3.8-flash` primaire, repli `gemini-3.6-flash`, filet payant Claude Sonnet 5.5. OCR des notes L'Équipe (`scripts/process-matchday.ts`) : `gemini-3.8-flash`, repli `gemini-3.6-flash`. **Depuis décembre 2026, Google refuse tous les appels Gemini depuis le VPS (« User location is not supported », vérifié le 2026-12-21) : chaque chronique sort par le filet Claude.** Les erreurs Gemini sont loguées avec leur corps, un 4xx n'est pas retenté. **Modèles stables uniquement, jamais de preview** (retrait possible sans préavis).
 
 ## Conventions
 - Scripts diagnostics ad-hoc : `scripts/diag-*.ts`, exécutés via `./node_modules/.bin/tsx scripts/diag-foo.ts` (pas `npx tsx` — npm 11 fait tomber `npx`). Ces scripts importent uniquement `prisma` (pas `db.ts` qui dépend de `react.cache` et plante hors RSC).
@@ -40,7 +40,7 @@ Fantasy football entre potes (~20 ans d'historique). Chronique IA "Lia" qui réd
 - `.gitignore` ignore `ligueenc_*.sql` (dumps légers gardés à la racine pour reconstruction historique). Vieux dumps massifs en `sql/legacy/` (gitignorés via le même pattern).
 
 ## Mécaniques notables
-- TOPO (synthèse Lia) : route `POST /api/topo` avec `{slug, force?}`. `force: true` bypass le cache pour forcer la régénération (utile après un fix de prompt). Pas d'auth sur cette route — à durcir un jour.
+- TOPO (synthèse Lia) : route `POST /api/topo` avec `{slug, force?}`. `force: true` bypass le cache pour forcer la régénération (utile après un fix de prompt). Route authentifiée (`requireAuth`) ; `force` reste ouvert à tout compte connecté (constat M5 de la code review du 2026-12-21).
 - Quota jokers : calcul unique dans `src/lib/joker-quota-core.ts` (pur, testé dans `joker-quota.test.ts`) + wrapper DB `joker-quota.ts`, partagé par `/api/jokers`, `/api/admin/jokers` et `getLeagueJokersRemaining` (classement). Chaque joker est attribué au pot ouvert au moment de sa pose (`JOKER_LOG.created_at`) qui expire le plus tôt : un joker posé avant la deadline des jokers d'août consomme le pot d'août, jamais le pot saison. Passé la deadline, seuls les jokers d'août NON utilisés sont perdus. Ne JAMAIS revenir à `Σ max_count des pots ouverts − COUNT(JOKER_LOG)` (bug du 2026-09-02 : tout le monde perdait 3 jokers à la deadline, utilisés ou non).
 - Cup section : depuis le fix du commit `2f5f9d5`, format `QUALIFIÉS pour le tour suivant: ... ; ÉLIMINÉS de la Coupe: ...` au lieu d'une syntaxe match-par-match avec flèche, pour empêcher Gemini Flash d'inverser qualifié/éliminé.
 

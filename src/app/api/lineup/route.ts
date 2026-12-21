@@ -5,6 +5,7 @@ import { prisma } from "@/lib/prisma";
 import { isUserAdmin } from "@/lib/admin-auth";
 import { getLockedClubIds } from "@/lib/db";
 import type { Position } from "@/lib/types";
+import { findLineupShapeError } from "@/lib/lineup-validation";
 
 interface StarterEntry {
   playerId: number;
@@ -60,8 +61,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Donnees manquantes" }, { status: 400 });
     }
 
-    if (starters.length !== 11) {
-      return NextResponse.json({ error: "Exactement 11 titulaires requis" }, { status: 400 });
+    const shapeError = Array.isArray(starters) ? findLineupShapeError(starters) : "Donnees manquantes";
+    if (shapeError) {
+      return NextResponse.json({ error: shapeError }, { status: 400 });
     }
 
     const sessionUserId = session.user.userId;
@@ -215,24 +217,33 @@ export async function POST(request: Request) {
 
     const now = new Date();
 
-    // Delete existing lineup for this day, then insert new one
+    // Delete existing lineup for this day, then insert new one.
+    // TEAM_DAY est en MyISAM (pas de transaction) : on garde l'ancienne compo
+    // pour la remettre si l'insertion échoue (code review 2026-12-21, M4).
+    const previous = await prisma.teamDay.findMany({ where: { leagueId, userId, day } });
     await prisma.teamDay.deleteMany({
       where: { leagueId, userId, day },
     });
 
     // Insert all starters
-    await prisma.teamDay.createMany({
-      data: starters.map((s) => ({
-        leagueId,
-        userId,
-        playerId: s.playerId,
-        day,
-        indx: s.indx,
-        isValid: 1,
-        dtSave: now,
-        dtValid: now,
-      })),
-    });
+    try {
+      await prisma.teamDay.createMany({
+        data: starters.map((s) => ({
+          leagueId,
+          userId,
+          playerId: s.playerId,
+          day,
+          indx: s.indx,
+          isValid: 1,
+          dtSave: now,
+          dtValid: now,
+        })),
+      });
+    } catch (insertError) {
+      await prisma.teamDay.deleteMany({ where: { leagueId, userId, day } });
+      if (previous.length > 0) await prisma.teamDay.createMany({ data: previous });
+      throw insertError;
+    }
 
     return NextResponse.json({ success: true, message: "Equipe validee avec succes" });
   } catch (error) {
