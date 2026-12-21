@@ -3,6 +3,7 @@ import {
   computeWinterBudgets,
   budgetForRank,
   findQuotaError,
+  findBlockingTransfer,
   validateWinterBids,
   resolveWinterRound,
   type Line,
@@ -166,5 +167,42 @@ describe("dépouillement §5.4", () => {
       const r = resolveWinterRound(bids);
       expect(Array.from(r.values()).includes("won")).toBe(false);
     }
+  });
+});
+
+describe("contrôle mise par mise (précision de Pierre, 2026-12-21)", () => {
+  // Exemple de Pierre : 3 ATT. ATT contre MIL, ATT contre MIL, MIL contre ATT.
+  // Si les deux premiers passent et pas le 3e : 5 ATT. C'est le 2e qui est bloqué.
+  const pierre = [
+    { inLine: "ATT" as Line, outLine: "MID" as Line },
+    { inLine: "ATT" as Line, outLine: "MID" as Line },
+    { inLine: "MID" as Line, outLine: "ATT" as Line },
+  ];
+
+  it("désigne le 2e transfert dans l'exemple de Pierre", () => {
+    const r = findBlockingTransfer(squad13(), pierre);
+    expect(r?.index).toBe(1);
+    expect(r?.message).toMatch(/5 attaquants/);
+  });
+
+  it("le 1er transfert seul reste enregistrable", () => {
+    expect(findBlockingTransfer(squad13(), pierre.slice(0, 1))).toBeNull();
+  });
+
+  it("le refus serveur nomme le transfert bloqué", () => {
+    const err = validateWinterBids(
+      [
+        { playerInId: 101, playerOutId: 6, amount: 1 },
+        { playerInId: 102, playerOutId: 7, amount: 1 },
+        { playerInId: 103, playerOutId: 11, amount: 1 },
+      ],
+      ctx({ inLines: new Map<number, Line>([[101, "ATT"], [102, "ATT"], [103, "MID"]]) })
+    );
+    expect(err).toMatch(/^Transfert n°2 bloqué/);
+  });
+
+  it("sanity : un contrôle sur l'ensemble au solde net (+2 ATT -1 ATT = 4) laissait passer l'exemple", () => {
+    const net = 3 + pierre.filter((t) => t.inLine === "ATT").length - pierre.filter((t) => t.outLine === "ATT").length;
+    expect(net).toBe(4);
   });
 });

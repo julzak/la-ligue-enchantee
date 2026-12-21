@@ -8,7 +8,7 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { Loader2, Search, Plus, X, ArrowRightLeft, Save, Trash2, Lock } from "lucide-react";
 import { lineFromPosition } from "@/lib/auction-resolution";
-import { findQuotaError, type Line } from "@/lib/winter-mercato-core";
+import { findBlockingTransfer, type Line } from "@/lib/winter-mercato-core";
 
 interface SquadPlayer {
   playerId: number;
@@ -138,13 +138,16 @@ export function WinterMercato({ leagueDbId }: { leagueDbId: number }) {
   const problems: string[] = [];
   if (rows.some((r) => !r.playerOutId)) problems.push("Choisis un joueur à libérer pour chaque recrue.");
   if (total > remaining) problems.push(`Ta mise (${total} pts) dépasse ton budget restant (${remaining} pts).`);
-  const quota = rows.every((r) => r.playerOutId && squadById.has(r.playerOutId))
-    ? findQuotaError(
+  const blocking = rows.every((r) => r.playerOutId && squadById.has(r.playerOutId))
+    ? findBlockingTransfer(
         new Map((state?.squad ?? []).map((s) => [s.playerId, s.line])),
         rows.map((r) => ({ inLine: lineFromPosition(r.playerInPosition), outLine: squadById.get(r.playerOutId!)!.line }))
       )
     : null;
-  if (quota) problems.push(quota);
+  const blockedId = blocking ? rows[blocking.index].playerInId : null;
+  if (blocking) {
+    problems.push(`Transfert n°${blocking.index + 1} (${rows[blocking.index].playerInName}) bloqué. ${blocking.message}`);
+  }
 
   function addPlayer(p: FreePlayer) {
     if (rows.some((r) => r.playerInId === p.id) || squadById.has(p.id)) return;
@@ -280,7 +283,7 @@ export function WinterMercato({ leagueDbId }: { leagueDbId: number }) {
           {rows.length > 0 && (
             <div className="bg-surface rounded-lg border border-blue-400/20 overflow-hidden">
               {rows.map((r) => (
-                <div key={r.playerInId} className="px-4 py-2 border-b border-white/[0.04] last:border-b-0 space-y-1.5">
+                <div key={r.playerInId} className={`px-4 py-2 border-b border-white/[0.04] last:border-b-0 space-y-1.5 ${r.playerInId === blockedId ? "bg-rouge/10" : ""}`}>
                   <div className="flex items-center gap-2">
                     <button onClick={() => setRows((prev) => prev.filter((x) => x.playerInId !== r.playerInId))} className="text-rouge hover:text-rouge/70" aria-label="Retirer cette recrue">
                       <X className="w-4 h-4" />

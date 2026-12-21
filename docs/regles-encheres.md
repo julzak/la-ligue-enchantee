@@ -122,7 +122,7 @@ Spec arrêtée le 2026-12-21 (réponses de Pierre, relayées par Julien). Module
   - le total de la mise dépasse le budget restant ;
   - le joueur recruté n'est pas libre dans la ligue, ou figure deux fois dans la mise ;
   - le joueur à libérer n'est pas dans l'effectif du participant, ou figure sur plus d'une ligne de la mise ;
-  - un quota d'effectif peut être franchi (1 gardien, 3 à 6 défenseurs, 3 à 6 milieux, 1 à 4 attaquants). Le poste du recruté est libre (un défenseur contre un attaquant est permis), mais le quota doit tenir quelle que soit la combinaison de lignes gagnées ou perdues au dépouillement.
+  - un quota d'effectif peut être franchi (1 gardien, 3 à 6 défenseurs, 3 à 6 milieux, 1 à 4 attaquants). Le poste du recruté est libre (un défenseur contre un attaquant est permis), mais le quota doit tenir quelle que soit la combinaison de lignes gagnées ou perdues au dépouillement. Le contrôle se fait mise par mise, dans l'ordre : chaque transfert est vérifié avec ceux qui le précèdent, et le premier qui permettrait un scénario hors quota est bloqué. Exemple (précision de Pierre, 2026-12-21) : avec 3 attaquants, « attaquant contre milieu », « attaquant contre milieu » puis « milieu contre attaquant » donnerait 5 attaquants si les deux premiers passent sans le troisième : le 2e transfert est bloqué.
 
 ### 5.4 Dépouillement
 
