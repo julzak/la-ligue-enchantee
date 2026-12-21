@@ -55,6 +55,19 @@ async function main() {
   let g = (await apiGet(adm, `/api/admin/mercato-hiver?leagueId=${LEAGUE}`)).body;
   check("aperçu : classement J14 configuré", g.rankingMatchday === 14, g.rankingMatchday);
   check("aperçu : 18 participants, 1er à 10 pts", g.participants.length === 18 && g.participants[0].budget === 10, g.participants.slice(0, 2));
+  // 0. Cycle de test de Pierre : ouvrir, miser, supprimer, rouvrir
+  check("création (test)", (await admin(adm, "create")).status === 200);
+  {
+    const s0 = await state(A);
+    const d0 = (s0.squad as Squad).find((p) => p.line === "DEF")!;
+    const f0 = (await freeOfLine("DEF", [], s0.effectDay))[0];
+    check("mise de test", (await bid(A, [{ playerInId: f0, playerOutId: d0.playerId, amount: 2 }])).status === 200);
+    check("suppression du mercato de test", (await admin(adm, "delete")).status === 200);
+    const left = await prisma.$queryRawUnsafe<{ n: number }[]>(
+      "SELECT COUNT(*) n FROM AUCTION WHERE type = 'winter' AND league_id = ?", LEAGUE
+    );
+    check("plus aucune trace du mercato de test", Number(left[0].n) === 0);
+  }
   check("création", (await admin(adm, "create")).status === 200);
   check("double création refusée", (await admin(adm, "create")).status === 400);
 
@@ -126,6 +139,16 @@ async function main() {
   check("fermeture", (await admin(adm, "close-round")).status === 200);
   const late = await bid(A, [{ playerInId: X, playerOutId: aDef[0].playerId, amount: 6 }]);
   check("refus : mise après fermeture", late.status === 400, late.body);
+  const teamBefore = await prisma.$queryRawUnsafe<{ n: number }[]>("SELECT COUNT(*) n FROM TEAM WHERE ID_LEAGUE = ?", LEAGUE);
+  const sim = await admin(adm, "simulate-round");
+  const simRows = (sim.body?.simulation ?? []) as { userId: number; playerInId: number; status: string }[];
+  check("simulation : 4 lignes, issues prévues", sim.status === 200 && simRows.length === 4
+    && simRows.find((r) => r.userId === C.userId && r.playerInId === Y)?.status === "won", sim.body);
+  const teamAfterSim = await prisma.$queryRawUnsafe<{ n: number }[]>("SELECT COUNT(*) n FROM TEAM WHERE ID_LEAGUE = ?", LEAGUE);
+  const stillPending = await prisma.$queryRawUnsafe<{ n: number }[]>(
+    "SELECT COUNT(*) n FROM AUCTION_BID b JOIN AUCTION a ON a.id = b.auction_id WHERE a.type = 'winter' AND a.league_id = ? AND b.status = 'pending'", LEAGUE
+  );
+  check("simulation sans effet (TEAM et mises inchangées)", Number(teamBefore[0].n) === Number(teamAfterSim[0].n) && Number(stillPending[0].n) === 4);
   const res = await admin(adm, "resolve-round");
   check("dépouillement", res.status === 200, res.body);
   console.log("      " + res.body?.message);
@@ -154,6 +177,8 @@ async function main() {
     "SELECT COUNT(*) n FROM TEAM WHERE ID_LEAGUE = ? AND ID_PLAYER = ? AND DAY_LAST >= ?", LEAGUE, X, effectDay
   );
   check("X reste libre après l'égalité", Number(xTaken[0].n) === 0);
+
+  check("suppression refusée après un dépouillement", (await admin(adm, "delete")).status === 400);
 
   // 7. Tour 2 : le sortant de C est misable par les autres, terminer
   check("tour 2 ouvert", (await admin(adm, "open-next")).status === 200);

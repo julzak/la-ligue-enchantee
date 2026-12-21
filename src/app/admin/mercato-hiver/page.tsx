@@ -64,6 +64,7 @@ export default function MercatoHiverPage() {
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; ok: boolean } | null>(null);
+  const [simulation, setSimulation] = useState<{ rows: BidView[]; effectDay: number } | null>(null);
 
   useEffect(() => {
     fetch("/api/admin/jokers/leagues")
@@ -86,12 +87,13 @@ export default function MercatoHiverPage() {
     setLoading(false);
   }, [leagueId]);
 
-  useEffect(() => { setMessage(null); load(); }, [load]);
+  useEffect(() => { setMessage(null); setSimulation(null); load(); }, [load]);
 
   async function act(action: string, confirmText: string) {
-    if (!confirm(confirmText)) return;
+    if (confirmText && !confirm(confirmText)) return;
     setBusy(true);
     setMessage(null);
+    setSimulation(null);
     try {
       const res = await fetch("/api/admin/mercato-hiver", {
         method: "POST",
@@ -100,6 +102,7 @@ export default function MercatoHiverPage() {
       });
       const d = await res.json();
       setMessage({ text: d.message ?? d.error ?? "OK", ok: res.ok && !!d.ok });
+      if (d.simulation) setSimulation({ rows: d.simulation, effectDay: d.effectDay });
     } catch {
       setMessage({ text: "Erreur réseau", ok: false });
     }
@@ -193,6 +196,13 @@ export default function MercatoHiverPage() {
                 </button>
                 <button
                   disabled={busy}
+                  onClick={() => act("simulate-round", "")}
+                  className={`${btn} bg-surface-2 border border-blue-400/30 text-blue-400 hover:bg-blue-400/10`}
+                >
+                  Simuler le dépouillement (sans effet)
+                </button>
+                <button
+                  disabled={busy}
                   onClick={() => act("reopen-round", `Rouvrir le tour ${a.currentRound} aux mises ?`)}
                   className={`${btn} bg-surface-2 border border-white/[0.07] text-muted hover:text-white`}
                 >
@@ -209,6 +219,15 @@ export default function MercatoHiverPage() {
                 <Play className="w-4 h-4" /> Ouvrir le tour {a.currentRound + 1}
               </button>
             )}
+            {active && !data.publicBids.length && a.status !== "tallied" && (
+              <button
+                disabled={busy}
+                onClick={() => act("delete", "Supprimer ce mercato d'hiver (mises et budgets) ? À utiliser pour effacer un mercato de test : aucun effectif n'a encore été modifié.")}
+                className={`${btn} bg-surface-2 border border-rouge/30 text-rouge hover:bg-rouge/10`}
+              >
+                Supprimer (test)
+              </button>
+            )}
             {active && (
               <button
                 disabled={busy}
@@ -219,6 +238,34 @@ export default function MercatoHiverPage() {
               </button>
             )}
           </div>
+
+          {simulation && (
+            <div>
+              <h3 className="text-sm font-medium text-white mb-2">
+                Simulation du dépouillement · rien n&apos;est écrit · effet prévu à la J{simulation.effectDay}
+              </h3>
+              <div className="bg-surface rounded-lg border border-blue-400/30 overflow-x-auto">
+                <table className="w-full text-sm">
+                  <tbody>
+                    {simulation.rows.length === 0 && (
+                      <tr><td className="px-3 py-2 text-muted">Aucune mise sur ce tour.</td></tr>
+                    )}
+                    {simulation.rows.map((b) => (
+                      <tr key={`${b.userId}-${b.playerInId}`} className={`border-b border-white/[0.04] ${b.status === "won" ? "bg-vert/5" : ""}`}>
+                        <td className="px-3 py-1.5 text-white">{b.playerInName}</td>
+                        <td className="px-3 py-1.5 text-muted">{b.userName}</td>
+                        <td className="px-3 py-1.5 text-muted">{b.playerOutName ?? "-"}</td>
+                        <td className="px-3 py-1.5 text-right text-blue-400 tabular-nums">{b.amount}</td>
+                        <td className={`px-3 py-1.5 text-right text-xs ${OUTCOME[b.status]?.cls ?? "text-muted"}`}>
+                          {OUTCOME[b.status]?.label ?? b.status}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
           <div>
             <h3 className="text-sm font-medium text-white mb-2">

@@ -111,6 +111,7 @@ Spec arrêtée le 2026-12-21 (réponses de Pierre, relayées par Julien). Module
 
 - L'admin ouvre chaque tour à la main, en avance, aux dates annoncées (2026-2027 : 01/01, 13/01, 20/01, 27/01, 03/02). Pas d'heure butoir : l'admin ferme le tour à la main.
 - Le nombre de tours est libre (5 au plus prévus). L'admin termine le mercato dès que tout le monde a fini.
+- Essais : l'admin peut ouvrir un mercato pour tester, miser, fermer, simuler le dépouillement (aperçu sans aucune écriture) puis supprimer le mercato, tant qu'aucun tour n'a été dépouillé. Un vrai dépouillement modifie les effectifs : après lui, le mercato ne se supprime plus.
 
 ### 5.3 Mise
 
