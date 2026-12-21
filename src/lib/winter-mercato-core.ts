@@ -114,6 +114,25 @@ export function findQuotaError(
   return null;
 }
 
+/**
+ * Contrôle mise par mise (précision de Pierre du 2026-12-21) : on ajoute les
+ * transferts un à un dans l'ordre de la mise et on s'arrête au premier qui
+ * crée un scénario hors quota (pire cas sur les transferts déjà acceptés plus
+ * celui-ci). C'est ce transfert qui est bloqué. Le pire cas ne fait que
+ * croître quand on ajoute un transfert, donc les suivants n'ont pas besoin
+ * d'être examinés.
+ */
+export function findBlockingTransfer(
+  squad: Map<number, Line>,
+  transfers: { inLine: Line; outLine: Line }[]
+): { index: number; message: string } | null {
+  for (let i = 0; i < transfers.length; i++) {
+    const err = findQuotaError(squad, transfers.slice(0, i + 1));
+    if (err) return { index: i, message: err };
+  }
+  return null;
+}
+
 /** Première erreur bloquante de la mise, ou null si elle est enregistrable. */
 export function validateWinterBids(
   bids: WinterBidInput[],
@@ -150,10 +169,11 @@ export function validateWinterBids(
   if (total > ctx.remainingBudget) {
     return `Ta mise totale (${total} pts) dépasse ton budget restant (${ctx.remainingBudget} pts).`;
   }
-  return findQuotaError(
+  const blocking = findBlockingTransfer(
     ctx.squad,
     bids.map((b) => ({ inLine: ctx.inLines.get(b.playerInId)!, outLine: ctx.squad.get(b.playerOutId)! }))
   );
+  return blocking ? `Transfert n°${blocking.index + 1} bloqué. ${blocking.message}` : null;
 }
 
 // ── Dépouillement (§5.4) ───────────────────────────────────────────────────
