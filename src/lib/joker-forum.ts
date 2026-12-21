@@ -1,5 +1,6 @@
 import { prisma } from "./prisma";
 import { getCurrentSeasonKey } from "./season";
+import { insertAndGetId } from "./insert-id";
 
 // Abréviation de ligue pour les titres de fils jokers : « Ligue 1 (Baudens
 // League) » -> L1, « National 1 » -> N1. Repli sur le nom sans parenthèse.
@@ -47,13 +48,11 @@ export async function postJokerToForum(params: {
   if (existing.length > 0) {
     topicId = Number(existing[0].id);
   } else {
-    await prisma.$executeRawUnsafe(
+    topicId = await insertAndGetId(
       `INSERT INTO FORUM_TOPIC (league_id, category, author_id, title, post_count, last_post_at, last_post_by, created_at)
        VALUES (?, ?, ?, ?, 0, NOW(), ?, NOW())`,
       leagueId, category, userId, seasonTitle, userId
     );
-    const [row] = await prisma.$queryRawUnsafe<{ id: number }[]>("SELECT LAST_INSERT_ID() as id");
-    topicId = Number(row.id);
   }
 
   await prisma.$executeRawUnsafe(

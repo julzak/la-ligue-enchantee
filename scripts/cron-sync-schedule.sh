@@ -14,8 +14,12 @@ cd "$APP_DIR"
 # get-current-matchday renvoie la derniere journee AVEC scores saisis.
 # Tant qu'une journee n'est pas publiee on est en retard d'1 indice ;
 # on sync donc sur 3 journees pour garantir que la prochaine a venir est presente.
-MATCHDAY=$(./node_modules/.bin/tsx scripts/get-current-matchday.ts 2>/dev/null || echo "29")
-END=$((MATCHDAY + 2))
+# La synchro est toujours complète (J1-J38) ; la journée ne sert qu'à afficher
+# les éditions à scraper. Plus de repli « 29 » codé en dur (code review M10) :
+# si la journée est introuvable, on synchronise sans elle.
+MATCHDAY=$(./node_modules/.bin/tsx scripts/get-current-matchday.ts 2>/dev/null || echo "")
 
-echo "$(date '+%F %T') Syncing J${MATCHDAY}-J${END}" >> "$LOG_FILE"
-./node_modules/.bin/tsx scripts/sync-match-schedule.ts "$MATCHDAY" "$END" >> "$LOG_FILE" 2>&1 || echo "$(date '+%F %T') WARN: sync failed" >> "$LOG_FILE"
+echo "$(date '+%F %T') Syncing (journée courante: ${MATCHDAY:-inconnue})" >> "$LOG_FILE"
+# Le script enregistre lui-même succès/échec dans tmp/schedule-sync-status.json,
+# lu par le bandeau d'alerte de l'admin.
+./node_modules/.bin/tsx scripts/sync-match-schedule.ts $MATCHDAY >> "$LOG_FILE" 2>&1 || echo "$(date '+%F %T') WARN: sync failed" >> "$LOG_FILE"

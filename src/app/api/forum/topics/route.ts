@@ -7,6 +7,7 @@ import { authOptions } from "@/lib/auth";
 import { requireAdmin } from "@/lib/admin-auth";
 import { jsonError500 } from "@/lib/api-error";
 import { getLeagues } from "@/lib/db";
+import { insertAndGetId } from "@/lib/insert-id";
 
 // GET: list topics for a league (or all if leagueId=0)
 export async function GET(request: Request) {
@@ -113,14 +114,11 @@ export async function POST(request: Request) {
 
   try {
     // Create topic
-    await prisma.$executeRawUnsafe(
+    const topicId = await insertAndGetId(
       `INSERT INTO FORUM_TOPIC (league_id, category, author_id, title, post_count, last_post_at, last_post_by, created_at)
        VALUES (?, ?, ?, ?, 1, NOW(), ?, NOW())`,
       targetLeagueId, category ?? "general", userId, title.trim(), userId
     );
-
-    const [row] = await prisma.$queryRawUnsafe<{ id: number }[]>("SELECT LAST_INSERT_ID() as id");
-    const topicId = Number(row.id);
 
     // Create first post
     await prisma.$executeRawUnsafe(

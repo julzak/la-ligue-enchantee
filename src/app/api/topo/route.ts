@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getCurrentMatchday } from "@/lib/db";
 import { generateTopo, TopoError } from "@/lib/topo";
-import { requireAuth } from "@/lib/admin-auth";
+import { requireAuth, isUserAdmin } from "@/lib/admin-auth";
 
 // GET: retrieve saved topo (if exists)
 export async function GET(request: Request) {
@@ -47,7 +47,11 @@ export async function POST(request: Request) {
     if (!slug) {
       return NextResponse.json({ error: "Missing slug" }, { status: 400 });
     }
-    const result = await generateTopo(slug, force === true);
+    // force (régénération payante qui écrase la chronique publiée) réservé
+    // aux admins ; un autre compte reçoit la chronique en cache (code review M5).
+    const userId = auth.session.user.userId;
+    const canForce = force === true && !!userId && (await isUserAdmin(userId));
+    const result = await generateTopo(slug, canForce);
     return NextResponse.json(result);
   } catch (error) {
     if (error instanceof TopoError) {

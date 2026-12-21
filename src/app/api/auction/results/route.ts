@@ -20,6 +20,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { isMember } from "@/lib/auction-membership";
 import { formatTieDetail } from "@/lib/auction-recap";
+import { seasonKeyFromLabel } from "@/lib/season-key";
 
 export async function GET(request: Request) {
   const session = await getServerSession(authOptions);
@@ -64,6 +65,12 @@ export async function GET(request: Request) {
     roundDeadline: auctionRows[0].round_deadline ? new Date(auctionRows[0].round_deadline) : null,
   };
 
+  // Saison de la ligue, affichée sur la carte effectif (« 2025 – 2026 » était
+  // codé en dur ; code review 2026-12-21).
+  const leagueRow = await prisma.league.findUnique({ where: { id: leagueId }, select: { season: { select: { label: true } } } });
+  const seasonKey = leagueRow?.season?.label ? seasonKeyFromLabel(leagueRow.season.label) : null;
+  const seasonLabel = seasonKey ? seasonKey.replace("-", " – ") : null;
+
   // Tours dépouillés = tous les rounds où il existe des bids avec statut
   // résolu (ni 'pending' ni 'draft' : un brouillon auto-sauvegardé du tour
   // courant ne doit pas faire apparaître le tour comme dépouillé)
@@ -97,6 +104,7 @@ export async function GET(request: Request) {
       auctionStatus: auction.status,
       currentRound: auction.currentRound,
       roundDeadline: auction.roundDeadline?.toISOString() ?? null,
+      seasonLabel,
       resolvedRounds: [],
       selectedRound: null,
       budgetPerUser: auction.budgetPerUser,
@@ -354,6 +362,7 @@ export async function GET(request: Request) {
     auctionStatus: auction.status,
     currentRound: auction.currentRound,
     roundDeadline: auction.roundDeadline?.toISOString() ?? null,
+    seasonLabel,
     resolvedRounds,
     selectedRound,
     budgetPerUser: auction.budgetPerUser,

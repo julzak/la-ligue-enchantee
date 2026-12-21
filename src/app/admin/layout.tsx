@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { ScheduleSyncAlert } from "@/components/admin/ScheduleSyncAlert";
 import { ClipboardList, Zap, Trophy, Gavel, Snowflake, CreditCard, Users, UserPlus, BookOpen, Settings, Shield, ArrowUpDown, CalendarPlus, Rocket, HelpCircle, ScrollText } from "lucide-react";
 
 // Opérations courantes de la saison en cours.
@@ -96,6 +97,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
       </aside>
 
       <main className="flex-1 p-6">
+        <ScheduleSyncAlert />
         {children}
       </main>
     </div>

@@ -26,6 +26,7 @@ dotenv.config({ path: path.join(__dirname, "..", ".env") });
 import { prisma } from "../src/lib/prisma";
 import { resolveSeasonKey } from "./lib/season";
 import { syncMatchSchedule } from "../src/lib/match-schedule-sync";
+import { recordScheduleSync } from "../src/lib/schedule-sync-health";
 
 async function main() {
   const args = process.argv.slice(2).filter((a) => a !== "--all");
@@ -34,7 +35,14 @@ async function main() {
   const seasonKey = await resolveSeasonKey(prisma);
   console.log(`Syncing full season ${seasonKey} from football-data.org...\n`);
 
-  const result = await syncMatchSchedule(seasonKey);
+  let result: Awaited<ReturnType<typeof syncMatchSchedule>>;
+  try {
+    result = await syncMatchSchedule(seasonKey);
+  } catch (e) {
+    await recordScheduleSync(false);
+    throw e;
+  }
+  await recordScheduleSync(result.fetchErrors === 0);
 
   if (result.fetchErrors > 0) {
     console.error(`ÉCHEC : football-data.org indisponible ou token absent. Rien n'a été modifié.`);
