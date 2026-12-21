@@ -1,5 +1,9 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // Build à part (code review M11) : le déploiement construit dans
+  // .next-build (NEXT_DIST_DIR) puis bascule sur .next seulement si le build
+  // réussit. En service, NEXT_DIST_DIR n'est pas défini : on lit .next.
+  distDir: process.env.NEXT_DIST_DIR || ".next",
   // Logos de clubs et de ligues : servis avant avec max-age=0, le navigateur
   // revalidait chaque logo à chaque page (code review 2026-12-21). Un logo
   // remplacé met jusqu'à 7 jours à se rafraîchir, sauf renommage du fichier.

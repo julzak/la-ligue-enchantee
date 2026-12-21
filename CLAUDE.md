@@ -17,15 +17,18 @@ Fantasy football entre potes (~20 ans d'historique). Chronique IA "Lia" qui réd
 - Process manager : pm2, app nommée `ligue` (`pm2 ls`, `pm2 logs ligue`, `pm2 restart ligue`)
 - **Auto-deploy actif depuis le 2026-05-30** : tout push sur `main` déclenche
   `.github/workflows/deploy.yml` (SSH vers OVH : `git reset --hard origin/main`
-  + `npm install` + `npm run build` + `pm2 restart ligue`). Run ~45s. Déclenchable
-  à la main via `gh workflow run deploy.yml`.
+  + `npm install` + build dans `.next-build` + bascule `.next` → `.next-prev`,
+  `.next-build` → `.next` + `pm2 restart ligue`). Un build raté laisse `.next`
+  intact (le site reste sur la version en cours). Retour arrière : remettre
+  `.next-prev` à la place de `.next` puis `pm2 restart ligue`. Run ~45s.
+  Déclenchable à la main via `gh workflow run deploy.yml`.
 - **L'auto-deploy ne touche JAMAIS la base.** Le projet n'utilise pas Prisma
   Migrate (`build` = `prisma generate && next build`, ne modifie pas le schéma).
   Toute migration SQL (`sql/*.sql`) reste un acte manuel à appliquer AVANT le
   push du code qui en dépend, sinon la prod casse au déploiement auto.
 - Deploy manuel encore possible au besoin :
   ```bash
-  ssh ligue-ovh 'cd /opt/la-ligue-enchantee && git pull && npm install && npm run build && pm2 restart ligue'
+  ssh ligue-ovh 'cd /opt/la-ligue-enchantee && git pull && npm install && rm -rf .next-build && NEXT_DIST_DIR=.next-build npm run build && rm -rf .next-prev && mv .next .next-prev && mv .next-build .next && pm2 restart ligue'
   ```
 
 ## Stack
@@ -40,7 +43,7 @@ Fantasy football entre potes (~20 ans d'historique). Chronique IA "Lia" qui réd
 - `.gitignore` ignore `ligueenc_*.sql` (dumps légers gardés à la racine pour reconstruction historique). Vieux dumps massifs en `sql/legacy/` (gitignorés via le même pattern).
 
 ## Mécaniques notables
-- TOPO (synthèse Lia) : route `POST /api/topo` avec `{slug, force?}`. `force: true` bypass le cache pour forcer la régénération (utile après un fix de prompt). Route authentifiée (`requireAuth`) ; `force` reste ouvert à tout compte connecté (constat M5 de la code review du 2026-12-21).
+- TOPO (synthèse Lia) : table scopée par saison (`season`, clé `season, matchday, league_slug`, depuis le 2026-12-21). Route `POST /api/topo` avec `{slug, force?}`. `force: true` bypass le cache pour forcer la régénération (utile après un fix de prompt). Route authentifiée (`requireAuth`) ; `force` réservé aux admins depuis le 2026-12-21.
 - Quota jokers : calcul unique dans `src/lib/joker-quota-core.ts` (pur, testé dans `joker-quota.test.ts`) + wrapper DB `joker-quota.ts`, partagé par `/api/jokers`, `/api/admin/jokers` et `getLeagueJokersRemaining` (classement). Chaque joker est attribué au pot ouvert au moment de sa pose (`JOKER_LOG.created_at`) qui expire le plus tôt : un joker posé avant la deadline des jokers d'août consomme le pot d'août, jamais le pot saison. Passé la deadline, seuls les jokers d'août NON utilisés sont perdus. Ne JAMAIS revenir à `Σ max_count des pots ouverts − COUNT(JOKER_LOG)` (bug du 2026-09-02 : tout le monde perdait 3 jokers à la deadline, utilisés ou non).
 - Cup section : depuis le fix du commit `2f5f9d5`, format `QUALIFIÉS pour le tour suivant: ... ; ÉLIMINÉS de la Coupe: ...` au lieu d'une syntaxe match-par-match avec flèche, pour empêcher Gemini Flash d'inverser qualifié/éliminé.
 

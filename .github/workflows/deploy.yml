@@ -43,9 +43,17 @@ jobs:
              git reset --hard origin/main
              echo "== npm install (ci si lock change) =="
              npm install --no-audit --no-fund
-             echo "== build (prisma generate + next build) =="
-             npm run build
+             echo "== build à part (prisma generate + next build dans .next-build) =="
+             # Code review M11 : on ne construit plus dans le .next servi par
+             # l appli en marche. Si le build échoue, set -e arrête tout ici :
+             # .next reste intact et le site continue sur la version en cours.
+             rm -rf .next-build
+             NEXT_DIST_DIR=.next-build npm run build
+             echo "== bascule (.next -> .next-prev, .next-build -> .next) =="
+             rm -rf .next-prev
+             if [ -d .next ]; then mv .next .next-prev; fi
+             mv .next-build .next
              echo "== pm2 restart =="
              pm2 restart ligue --update-env
              pm2 save
-             echo "== done =="'
+             echo "== done (retour arrière possible : .next-prev) =="'

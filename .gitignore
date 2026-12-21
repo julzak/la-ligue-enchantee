@@ -49,3 +49,7 @@ sql/legacy/
 
 # Photos joueurs telechargees a l'import (jamais committees)
 /public/players/
+
+# Build à part du déploiement (code review M11)
+/.next-build/
+/.next-prev/

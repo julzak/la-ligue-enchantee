@@ -114,8 +114,12 @@ export async function generateTopo(slug: string, force = false): Promise<TopoRes
   const isIncomplete = playedMatches < totalMatches && playedMatches > 0;
 
   // Check if already generated for this matchday
+  // TOPO est scopé par saison (code review M6) : sans ça, la J14 de la saison
+  // passée servait de cache à la J14 de la saison en cours.
+  const seasonKey = await getCurrentSeasonKey();
   const existing = await prisma.$queryRawUnsafe<{ content: string; is_provisional: number }[]>(
-    "SELECT content, is_provisional FROM TOPO WHERE matchday = ? AND league_slug = ? LIMIT 1",
+    "SELECT content, is_provisional FROM TOPO WHERE season = ? AND matchday = ? AND league_slug = ? LIMIT 1",
+    seasonKey,
     currentDay,
     slug
   );
@@ -309,7 +313,8 @@ ${isIncomplete ? `\nATTENTION : cette journée est incomplète (${playedMatches}
 
   // Save to DB (mark as provisional if matchday incomplete)
   await prisma.$executeRawUnsafe(
-    "INSERT INTO TOPO (matchday, league_slug, content, is_provisional) VALUES (?, ?, ?, ?) ON DUPLICATE KEY UPDATE content = VALUES(content), is_provisional = VALUES(is_provisional), created_at = CURRENT_TIMESTAMP",
+    "INSERT INTO TOPO (season, matchday, league_slug, content, is_provisional) VALUES (?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE content = VALUES(content), is_provisional = VALUES(is_provisional), created_at = CURRENT_TIMESTAMP",
+    seasonKey,
     currentDay,
     slug,
     text,

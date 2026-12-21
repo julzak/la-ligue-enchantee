@@ -776,5 +776,6 @@ sur les conventions TheSportsDB.
 - [x] H2 cause trouvée (2026-12-21) : Google répond « User location is not supported for the API use » (FAILED_PRECONDITION) à tout appel Gemini depuis le VPS. Pas un bug de code. Décision Julien à prendre : facturation sur le projet Google, autre région, ou rester sur le filet Claude
 - [x] Lot 2 : M1 verrou jokers, M2 éligibilité entrant, M4 compo (doublons + remise en place), perf (loading.tsx, bandeau en parallèle sans « J28 », logos 160 px + cache 7 jours), CLAUDE.md à jour
 - [x] Lot 3 (2026-12-21) : M5 force Lia admin, M7 garde de publication (saut de journée, journée sans notes, chronique seulement pour la dernière journée), M10 alerte calendrier dans l'admin et plus de repli « 29 », en-têtes de sécurité, détail Prisma masqué, LAST_INSERT_ID sur une connexion, mises d'été entières, réactions forum réservées aux membres, saison réelle sur la carte effectif, vraies « Perles du forum », rotation des logs pm2
-- [ ] Lot 4 : M6 colonne saison de TOPO (migration manuelle), M11 build à part puis bascule, montée Next 15
+- [x] Lot 4a (2026-12-21) : M6 TOPO scopé par saison (migration `sql/2026-12-21-topo-season.sql` appliquée en prod, sauvegarde `TOPO_BAK_20261221`), M11 build dans `.next-build` puis bascule, retour arrière via `.next-prev`
+- [ ] Lot 4b : montée Next 15
 - [ ] Basses non traitées : sessions 30 jours non révoquées, mot de passe 4 caractères minimum (décision Julien : ne rien imposer), perf (getPlayerStats, N+1 stats cumulées, cache getLeagues, fiche équipe, relecture de session)
