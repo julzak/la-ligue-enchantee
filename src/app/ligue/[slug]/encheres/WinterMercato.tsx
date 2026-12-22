@@ -8,6 +8,7 @@
 import { useState, useEffect, useCallback, useMemo } from "react";
 import { Loader2, Search, Plus, X, ArrowRightLeft, Save, Trash2, Lock } from "lucide-react";
 import { lineFromPosition } from "@/lib/auction-resolution";
+import { AmountStepper } from "@/components/ui/AmountStepper";
 import { findBlockingTransfer, type Line } from "@/lib/winter-mercato-core";
 
 interface SquadPlayer {
@@ -137,6 +138,7 @@ export function WinterMercato({ leagueDbId }: { leagueDbId: number }) {
   // Contrôles affichés en direct ; le serveur refait tout (§5.3).
   const problems: string[] = [];
   if (rows.some((r) => !r.playerOutId)) problems.push("Choisis un joueur à libérer pour chaque recrue.");
+  if (rows.some((r) => r.amount < 1)) problems.push("Indique une mise d'au moins 1 pt pour chaque recrue.");
   if (total > remaining) problems.push(`Ta mise (${total} pts) dépasse ton budget restant (${remaining} pts).`);
   const blocking = rows.every((r) => r.playerOutId && squadById.has(r.playerOutId))
     ? findBlockingTransfer(
@@ -291,12 +293,11 @@ export function WinterMercato({ leagueDbId }: { leagueDbId: number }) {
                     <span className="text-[10px] text-muted w-8">{LINE_SHORT[lineFromPosition(r.playerInPosition)]}</span>
                     <span className="text-sm text-white flex-1 truncate">{r.playerInName}</span>
                     <span className="text-[10px] text-muted hidden sm:inline">{r.playerInClub}</span>
-                    <input
-                      type="number"
-                      min={1}
+                    <AmountStepper
                       value={r.amount}
-                      onChange={(e) => update(r.playerInId, { amount: Math.max(1, parseInt(e.target.value) || 1) })}
-                      className="w-16 h-7 rounded bg-surface-2 border border-white/[0.07] text-sm text-blue-400 font-bold text-center tabular-nums focus:outline-none focus:border-blue-400"
+                      onChange={(amount) => update(r.playerInId, { amount })}
+                      label={r.playerInName}
+                      className="text-blue-400"
                     />
                     <span className="text-[10px] text-muted">pts</span>
                   </div>
@@ -305,7 +306,7 @@ export function WinterMercato({ leagueDbId }: { leagueDbId: number }) {
                     <select
                       value={r.playerOutId ?? ""}
                       onChange={(e) => update(r.playerInId, { playerOutId: Number(e.target.value) || null })}
-                      className="flex-1 bg-surface-2 border border-white/[0.07] rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-blue-400"
+                      className="flex-1 min-w-0 bg-surface-2 border border-white/[0.07] rounded px-2 py-1 text-xs text-white focus:outline-none focus:border-blue-400"
                     >
                       <option value="">Joueur à libérer...</option>
                       {LINE_ORDER.flatMap((line) => squad

@@ -18,7 +18,7 @@
  *   leagueId : number (requis)
  *
  * Réponse :
- *   { phases: [{ auctionId, type, status, budgetPerUser, playersPerUser, recap }] }
+ *   { phases: [{ auctionId, type, status, currentRound, budgetPerUser, playersPerUser, recap }] }
  *   recap = { rounds, participants[{ userId, userName, totalSpent, playersWon, acquisitions }], totals }
  */
 
@@ -41,9 +41,9 @@ export async function GET(request: Request) {
 
   // Toutes les phases d'enchères de la ligue (été puis hiver, chronologique).
   const auctionRows = await prisma.$queryRawUnsafe<{
-    id: number; status: string; budget_per_user: number; players_per_user: number; type: string | null;
+    id: number; status: string; current_round: number; budget_per_user: number; players_per_user: number; type: string | null;
   }[]>(
-    "SELECT id, status, budget_per_user, players_per_user, COALESCE(type, 'summer') as type FROM AUCTION WHERE league_id = ? ORDER BY id",
+    "SELECT id, status, current_round, budget_per_user, players_per_user, COALESCE(type, 'summer') as type FROM AUCTION WHERE league_id = ? ORDER BY id",
     leagueId
   );
 
@@ -82,6 +82,7 @@ export async function GET(request: Request) {
       auctionId: Number(a.id),
       type: a.type ?? "summer",
       status: a.status,
+      currentRound: Number(a.current_round),
       budgetPerUser: Number(a.budget_per_user),
       playersPerUser: Number(a.players_per_user),
       recap: buildMercatoRecap(

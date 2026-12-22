@@ -96,3 +96,38 @@ export function buildMercatoRecap(
     },
   };
 }
+
+export type MercatoSeasonType = "summer" | "winter";
+
+export interface MercatoPhaseLike {
+  type: string;
+  status: string;
+  currentRound: number;
+  recap: { rounds: number[] };
+}
+
+/** Phase affichée pour une saison de mercato : la plus récente de ce type. */
+export function pickMercatoPhase<P extends MercatoPhaseLike>(phases: P[], type: MercatoSeasonType): P | null {
+  return phases.filter((p) => p.type === type).at(-1) ?? null;
+}
+
+/**
+ * Onglet ouvert à l'arrivée : l'hiver dès qu'il a des acquisitions, sinon
+ * l'été. Un mercato d'hiver tout juste ouvert ne doit pas masquer le récap
+ * d'été derrière un message d'attente (retour Pierre 2026-12-22).
+ */
+export function defaultMercatoType(phases: MercatoPhaseLike[]): MercatoSeasonType {
+  return (pickMercatoPhase(phases, "winter")?.recap.rounds.length ?? 0) > 0 ? "winter" : "summer";
+}
+
+/** État d'une phase : libellé court (onglet) et détail du tour (en-tête). */
+export function mercatoPhaseState(phase: MercatoPhaseLike | null): { label: string; detail: string } {
+  if (!phase) return { label: "Pas encore ouvert", detail: "Pas encore ouvert" };
+  const n = phase.currentRound;
+  switch (phase.status) {
+    case "open": return { label: "En cours", detail: `Tour ${n} ouvert` };
+    case "closed": return { label: "En cours", detail: `Tour ${n} fermé, dépouillement à venir` };
+    case "tallied": return { label: "En cours", detail: `Tour ${n} dépouillé, prochain tour à venir` };
+    default: return { label: "Terminé", detail: "Terminé" };
+  }
+}

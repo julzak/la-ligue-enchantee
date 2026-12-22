@@ -7,6 +7,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { Gavel, Loader2, Clock, AlertTriangle, Check, Copy, ClipboardCheck, Search, X, Send, UserPlus } from "lucide-react";
+import { AmountStepper } from "@/components/ui/AmountStepper";
 import { formatParticipantRecap, formatAllRecaps, formatTieDetail, type ParticipantRoundRecap } from "@/lib/auction-recap";
 import { validateSubmission, type EnginePlayer } from "@/lib/auction-engine";
 import { lineFromPosition } from "@/lib/auction-resolution";
@@ -187,7 +188,7 @@ function ManualBidEntry({
     setSearchResults([]);
   }
   function setAmount(playerId: number, amount: number) {
-    setDraftBids((prev) => prev.map((b) => b.playerId === playerId ? { ...b, amount: Math.max(1, amount) } : b));
+    setDraftBids((prev) => prev.map((b) => b.playerId === playerId ? { ...b, amount } : b));
   }
   function removeBid(playerId: number) {
     setDraftBids((prev) => prev.filter((b) => b.playerId !== playerId));
@@ -219,6 +220,7 @@ function ManualBidEntry({
     : null;
 
   const totalFilled = ownedWon.length + draftBids.length;
+  const hasEmptyAmount = draftBids.some((b) => b.amount < 1);
 
   async function submit() {
     if (!target || draftBids.length === 0) return;
@@ -336,13 +338,7 @@ function ManualBidEntry({
                     <span className="text-[10px] font-bold px-1 py-px rounded bg-white/[0.05] border border-white/10 text-muted">{LINE_LABEL[positionToLine(b.position)]}</span>
                     <span className="flex-1 text-[13px] text-paper-dim truncate">{b.playerName}</span>
                     <span className="text-[10.5px] text-muted">{b.clubName.split(" ")[0]}</span>
-                    <input
-                      type="number"
-                      min={1}
-                      value={b.amount}
-                      onChange={(e) => setAmount(b.playerId, parseInt(e.target.value) || 1)}
-                      className="w-16 text-center text-[14px] font-bold text-gold tabular-nums bg-surface-2 border border-white/[0.07] rounded px-1 py-1 focus:outline-none focus:border-gold [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                    />
+                    <AmountStepper value={b.amount} onChange={(v) => setAmount(b.playerId, v)} label={b.playerName} />
                     <span className="text-[10px] text-muted">pts</span>
                     <button onClick={() => removeBid(b.playerId)} className="text-muted hover:text-rouge" aria-label="Retirer">
                       <X className="w-3.5 h-3.5" />
@@ -372,7 +368,7 @@ function ManualBidEntry({
             {/* Bouton de saisie avec confirmation explicite */}
             <button
               onClick={submit}
-              disabled={submitting || draftBids.length === 0 || !!blockingError}
+              disabled={submitting || draftBids.length === 0 || hasEmptyAmount || !!blockingError}
               className="w-full flex items-center justify-center gap-2 py-2.5 rounded text-[13px] font-bold bg-gold text-night hover:bg-gold/80 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
