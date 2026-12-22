@@ -4,8 +4,8 @@
  * Écran récap du mercato — /ligue/[slug]/mercato
  *
  * Vue agrégée de toutes les acquisitions des tours dépouillés, filtrable par
- * participant et par tour, avec sélecteur de phase (été / hiver) prêt pour le
- * mercato d'hiver. Lecture seule : les données viennent de
+ * participant et par tour. Deux onglets, été et hiver, chacun avec son propre
+ * état (pas encore ouvert, en cours, terminé). Lecture seule : les données viennent de
  * GET /api/auction/recap (acquisitions publiques uniquement).
  */
 
@@ -13,7 +13,14 @@ import { useState, useEffect } from "react";
 import { useParams } from "next/navigation";
 import { Loader2, Gavel, Snowflake } from "lucide-react";
 import { lineFromPosition } from "@/lib/auction-resolution";
-import type { MercatoRecap, MercatoAcquisition } from "@/lib/auction-mercato-recap";
+import {
+  pickMercatoPhase,
+  defaultMercatoType,
+  mercatoPhaseState,
+  type MercatoRecap,
+  type MercatoAcquisition,
+  type MercatoSeasonType,
+} from "@/lib/auction-mercato-recap";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -21,6 +28,7 @@ interface Phase {
   auctionId: number;
   type: string;
   status: string;
+  currentRound: number;
   budgetPerUser: number;
   playersPerUser: number;
   recap: MercatoRecap;
@@ -58,7 +66,7 @@ export default function MercatoRecapPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [phases, setPhases] = useState<Phase[]>([]);
-  const [phaseIdx, setPhaseIdx] = useState(0);
+  const [type, setType] = useState<MercatoSeasonType>("summer");
   const [selectedRound, setSelectedRound] = useState<number | null>(null);
   const [selectedUser, setSelectedUser] = useState<number | null>(null);
 
@@ -83,7 +91,7 @@ export default function MercatoRecapPage() {
           const loaded: Phase[] = data.phases ?? [];
           setPhases(loaded);
           // Phase active par défaut : la plus récente
-          setPhaseIdx(Math.max(0, loaded.length - 1));
+          setType(defaultMercatoType(loaded));
         }
       } catch {
         if (!cancelled) setError("Erreur réseau.");
@@ -110,18 +118,56 @@ export default function MercatoRecapPage() {
     );
   }
 
-  const phase = phases[phaseIdx];
+  const phase = pickMercatoPhase(phases, type);
+  const isWinter = type === "winter";
+  const state = mercatoPhaseState(phase);
 
-  // ── État vide : aucune enchère, ou aucun tour dépouillé ──────────────────
+  const tabs = (
+    <div className="flex border-b border-[#232220] -mx-4 mb-4" role="group" aria-label="Mercato d'été ou d'hiver">
+      {(["summer", "winter"] as const).map((t) => {
+        const active = t === type;
+        const Icon = t === "winter" ? Snowflake : Gavel;
+        return (
+          <button
+            key={t}
+            onClick={() => { setType(t); setSelectedRound(null); setSelectedUser(null); }}
+            aria-pressed={active}
+            className={`flex-1 flex flex-col items-center gap-1 px-2 pt-2 pb-2.5 border-b-2 transition-colors ${
+              active
+                ? t === "winter" ? "text-blue-400 border-blue-400" : "text-gold border-gold"
+                : "text-muted border-transparent hover:text-paper"
+            }`}
+          >
+            <span className="flex items-center gap-1.5 text-[13.5px] font-semibold">
+              <Icon className="w-3.5 h-3.5" aria-hidden />
+              {t === "winter" ? "Mercato d'hiver" : "Mercato d'été"}
+            </span>
+            <span className="text-[11px] text-muted">{mercatoPhaseState(pickMercatoPhase(phases, t)).label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+
+  // ── État vide : mercato pas ouvert, ou aucune acquisition ────────────────
   if (!phase || phase.recap.rounds.length === 0) {
+    const over = phase?.status === "resolved";
     return (
-      <div className="max-w-lg mx-auto px-4 pt-8 pb-24 text-center">
-        <div className="text-4xl mb-4">📰</div>
-        <div className="font-serif italic text-[21px] font-semibold text-paper mb-2">
-          Le mercato n&apos;a pas encore livré ses secrets
-        </div>
-        <div className="text-[13px] text-[#A39E92] leading-relaxed max-w-[300px] mx-auto">
-          Le récap des acquisitions apparaîtra ici après le dépouillement du premier tour d&apos;enchères.
+      <div className="max-w-lg mx-auto px-4 pt-2 pb-24">
+        {tabs}
+        <div className="pt-6 text-center">
+          <div className="text-4xl mb-4">{isWinter ? "❄️" : "📰"}</div>
+          <div className="font-serif italic text-[21px] font-semibold text-paper mb-2">
+            {!phase
+              ? `Le mercato ${isWinter ? "d'hiver" : "d'été"} n'est pas encore ouvert`
+              : over ? "Aucune acquisition dans ce mercato" : state.detail}
+          </div>
+          {!over && (
+            <div className="text-[13px] text-[#A39E92] leading-relaxed max-w-[300px] mx-auto">
+              {phase && isWinter && "Les mises restent secrètes jusqu'au dépouillement. "}
+              Les acquisitions apparaîtront ici après le dépouillement {phase ? "d'un" : "du premier"} tour.
+            </div>
+          )}
         </div>
       </div>
     );
@@ -141,11 +187,12 @@ export default function MercatoRecapPage() {
 
   const filteredPlayers = visibleParticipants.reduce((s, p) => s + p.filteredAcqs.length, 0);
   const filteredPoints = visibleParticipants.reduce((s, p) => s + p.filteredSpent, 0);
-  const isWinter = phase.type === "winter";
   const singleUser = selectedUser !== null ? visibleParticipants[0] : null;
 
   return (
     <div className="max-w-lg mx-auto px-4 pt-2 pb-24 space-y-5">
+
+      {tabs}
 
       {/* ── HEADER ── */}
       <div className="pb-4 border-b border-[#232220] bg-gradient-to-b from-[#16160F] to-[#141414] -mx-4 px-4 pt-2">
@@ -160,26 +207,10 @@ export default function MercatoRecapPage() {
         <div className="text-[11.5px] text-muted mb-3">
           {isWinter ? "Mercato d'hiver" : "Mercato d'été"}
           {" · "}
-          {recap.rounds.length === 1 ? "1 tour dépouillé" : `${recap.rounds.length} tours dépouillés`}
-          {phase.status === "resolved" && " · phase close"}
+          {isWinter
+            ? state.detail
+            : `${recap.rounds.length === 1 ? "1 tour dépouillé" : `${recap.rounds.length} tours dépouillés`}${phase.status === "resolved" ? " · phase close" : ""}`}
         </div>
-
-        {/* Sélecteur de phase (visible uniquement s'il y en a plusieurs) */}
-        {phases.length > 1 && (
-          <div className="flex gap-2 mb-3" role="group" aria-label="Phase de mercato">
-            {phases.map((ph, i) => (
-              <button
-                key={ph.auctionId}
-                onClick={() => { setPhaseIdx(i); setSelectedRound(null); setSelectedUser(null); }}
-                aria-pressed={phaseIdx === i}
-                className={`${chipBase} flex items-center gap-1.5 ${phaseIdx === i ? chipOn : chipOff}`}
-              >
-                {ph.type === "winter" ? <Snowflake className="w-3 h-3" aria-hidden /> : <Gavel className="w-3 h-3" aria-hidden />}
-                {ph.type === "winter" ? "Hiver" : "Été"}
-              </button>
-            ))}
-          </div>
-        )}
 
         {/* Filtre tour */}
         <div className="flex gap-2 flex-wrap" role="group" aria-label="Filtrer par tour">
@@ -239,7 +270,7 @@ export default function MercatoRecapPage() {
             <span className="text-[30px] font-extrabold text-gold leading-none tabular-nums tracking-tight">
               {filteredPlayers}
             </span>
-            {singleUser && (
+            {singleUser && !isWinter && (
               <span className="text-[12px] text-muted">/ {phase.playersPerUser}</span>
             )}
           </div>
@@ -253,7 +284,7 @@ export default function MercatoRecapPage() {
               {filteredPoints}
             </span>
             <span className="text-[12px] text-muted">
-              {singleUser && selectedRound === null ? `/ ${phase.budgetPerUser} pts` : "pts"}
+              {singleUser && selectedRound === null && !isWinter ? `/ ${phase.budgetPerUser} pts` : "pts"}
             </span>
           </div>
         </div>

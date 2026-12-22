@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { buildMercatoRecap, type MercatoWonBid } from "./auction-mercato-recap";
+import {
+  buildMercatoRecap,
+  pickMercatoPhase,
+  defaultMercatoType,
+  mercatoPhaseState,
+  type MercatoWonBid,
+} from "./auction-mercato-recap";
 
 const participants = [
   { userId: 3, userName: "Charles" },
@@ -69,5 +75,39 @@ describe("buildMercatoRecap : agrégation par participant", () => {
       bid({ userId: 3, round: 3, amount: 4 }),
     ]);
     expect(recap.rounds).toEqual([1, 3]);
+  });
+});
+
+describe("onglets été / hiver du récap", () => {
+  const phase = (type: string, status: string, rounds: number[] = [], currentRound = 1) => ({
+    type, status, currentRound, recap: { rounds },
+  });
+  const summer = phase("summer", "resolved", [1, 2], 5);
+
+  // Retour Pierre 2026-12-22 : l'ancienne règle (dernière phase chargée)
+  // tombait sur l'hiver vide et masquait le récap d'été.
+  it("un hiver ouvert sans acquisition ne masque pas l'été", () => {
+    const phases = [summer, phase("winter", "open")];
+    expect(phases[phases.length - 1].recap.rounds).toEqual([]);
+    expect(defaultMercatoType(phases)).toBe("summer");
+    expect(pickMercatoPhase(phases, "summer")).toBe(summer);
+  });
+
+  it("l'hiver s'ouvre par défaut dès sa première acquisition", () => {
+    expect(defaultMercatoType([summer, phase("winter", "tallied", [1])])).toBe("winter");
+  });
+
+  it("prend le mercato le plus récent de chaque type", () => {
+    const last = phase("winter", "open");
+    expect(pickMercatoPhase([summer, phase("winter", "resolved"), last], "winter")).toBe(last);
+    expect(pickMercatoPhase([summer], "winter")).toBeNull();
+  });
+
+  it("décrit chaque état", () => {
+    expect(mercatoPhaseState(null).label).toBe("Pas encore ouvert");
+    expect(mercatoPhaseState(phase("winter", "open", [], 2))).toEqual({ label: "En cours", detail: "Tour 2 ouvert" });
+    expect(mercatoPhaseState(phase("winter", "closed")).label).toBe("En cours");
+    expect(mercatoPhaseState(phase("winter", "tallied")).label).toBe("En cours");
+    expect(mercatoPhaseState(phase("winter", "resolved")).label).toBe("Terminé");
   });
 });

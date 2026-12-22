@@ -779,3 +779,8 @@ sur les conventions TheSportsDB.
 - [x] Lot 4a (2026-12-21) : M6 TOPO scopé par saison (migration `sql/2026-12-21-topo-season.sql` appliquée en prod, sauvegarde `TOPO_BAK_20261221`), M11 build dans `.next-build` puis bascule, retour arrière via `.next-prev`
 - [x] Lot 4b (2026-12-21) : Next 15.5.31 + React 19 (Next 16.5 existe : montée à évaluer à part)
 - [ ] Basses non traitées : sessions 30 jours non révoquées, mot de passe 4 caractères minimum (décision Julien : ne rien imposer), perf (getPlayerStats, N+1 stats cumulées, cache getLeagues, fiche équipe, relecture de session)
+
+## Retours de Pierre (2026-12-22)
+- [x] **Saisie de la mise** : mise minimale 1 (OK), mais impossible d'effacer le « 1 » pour taper 2 ou plus. Il faut taper « 12 » puis effacer le 1. Demande : boutons +/- pour augmenter ou diminuer la mise, et un champ qu'on peut vider pendant la saisie. Fichiers : `src/app/ligue/[slug]/encheres/WinterMercato.tsx` et `src/app/ligue/[slug]/encheres/page.tsx` (été). Le contrôle de valeur reste côté serveur.
+- [x] **Section mercato** : `/ligue/[slug]/mercato` affiche un message d'attente. Demande : une sous-section été / hiver, ou deux sections distinctes. Fichier : `src/app/ligue/[slug]/mercato/page.tsx`.
+- Contexte : site en prod, push sur main = déploiement auto. Recette locale : Docker `ligue-recette-mysql` port 3310 (base `ligueenc_p2`, recette/recette2026), serveur `preview_start recette-p2`, comptes Martial (ligue 39, non admin), Thomas P (admin). Recette d'hiver : `tests/e2e/recette-mercato-hiver.ts` (attendu « RECETTE OK »). Prod : compte admin de test Rick Astley, connexion faite par Julien dans le panneau Navigateur.

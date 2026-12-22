@@ -7,6 +7,7 @@ import { validateSubmission } from "@/lib/auction-engine";
 import type { Line, EnginePlayer } from "@/lib/auction-engine";
 import { lineFromPosition } from "@/lib/auction-resolution";
 import { findHardLimitErrors } from "@/lib/auction-hard-limits";
+import { AmountStepper } from "@/components/ui/AmountStepper";
 import { ResultsSection } from "./ResultsSection";
 import { WinterMercato } from "./WinterMercato";
 
@@ -139,18 +140,16 @@ function AcquisRow({ player }: { player: WonPlayer }) {
 
 function BidRow({
   bid,
-  budget,
   onAmountChange,
   onRemove,
 }: {
   bid: DraftBid;
-  budget: number;
   onAmountChange: (id: number, v: number) => void;
   onRemove: (id: number) => void;
 }) {
   return (
     <div className="flex items-center gap-3 px-3 py-2.5 bg-[#201F1B] border border-gold/[0.24] rounded-lg">
-      <div className="w-8 h-8 flex-none rounded-full bg-[#2C2A24] border border-[#443F33] flex items-center justify-center text-[11px] font-bold text-[#D2CCBD]">
+      <div className="w-8 h-8 flex-none rounded-full bg-[#2C2A24] border border-[#443F33] hidden sm:flex items-center justify-center text-[11px] font-bold text-[#D2CCBD]">
         {initials(bid.playerName)}
       </div>
       <div className="flex-1 min-w-0">
@@ -161,27 +160,13 @@ function BidRow({
         </div>
       </div>
       <div className="flex items-center gap-2">
-        <div className="flex items-center gap-1 bg-night border border-[#4A4538] rounded-lg px-2 py-1.5">
-          <button
-            onClick={() => onAmountChange(bid.playerId, bid.amount - 1)}
-            className="text-muted hover:text-paper w-4 h-4 flex items-center justify-center text-sm leading-none"
-            aria-label="Diminuer"
-          >−</button>
-          <input
-            type="number"
-            min={1}
-            max={budget + bid.amount}
-            value={bid.amount}
-            onChange={(e) => onAmountChange(bid.playerId, parseInt(e.target.value) || 1)}
-            className="w-10 text-center text-[15px] font-extrabold text-paper tabular-nums bg-transparent border-none outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-          />
-          <button
-            onClick={() => onAmountChange(bid.playerId, bid.amount + 1)}
-            className="text-muted hover:text-paper w-4 h-4 flex items-center justify-center text-sm leading-none"
-            aria-label="Augmenter"
-          >+</button>
-        </div>
-        <span className="text-[9px] text-muted/60">pts</span>
+        <AmountStepper
+          value={bid.amount}
+          onChange={(v) => onAmountChange(bid.playerId, v)}
+          label={bid.playerName}
+          className="text-paper"
+        />
+        <span className="hidden sm:inline text-[9px] text-muted/60">pts</span>
         <button onClick={() => onRemove(bid.playerId)} className="text-muted hover:text-rouge ml-1" aria-label="Retirer">
           <X className="w-3.5 h-3.5" />
         </button>
@@ -345,6 +330,8 @@ export default function EncheresPage() {
   // perd plus sa saisie, sans avoir à soumettre une mise incomplète.
   useEffect(() => {
     if (loading || submitting || !leagueDbId || !auction || auction.type === "winter" || !auction.isOpen) return;
+    // Montant vidé en cours de saisie : on attend un montant valide.
+    if (draftBids.some((b) => b.amount < 1)) return;
     const serialized = serializeBids(draftBids);
     if (serialized === lastSyncedRef.current) return;
     const timer = setTimeout(async () => {
@@ -395,7 +382,7 @@ export default function EncheresPage() {
 
   function updateAmount(playerId: number, val: number) {
     setDraftBids((prev) => prev.map((b) =>
-      b.playerId === playerId ? { ...b, amount: Math.max(1, val) } : b
+      b.playerId === playerId ? { ...b, amount: val } : b
     ));
   }
 
@@ -456,6 +443,7 @@ export default function EncheresPage() {
   const hasBlocking = blockingErrors.length > 0;
 
   const totalFilled = wonPlayers.length + draftBids.length;
+  const hasEmptyAmount = draftBids.some((b) => b.amount < 1);
 
   // M4 : le dénominateur de la barre budget est le budget API (valeur fixe),
   // pas budget + totalDraft (qui varie à chaque frappe).
@@ -768,7 +756,6 @@ export default function EncheresPage() {
                   <BidRow
                     key={b.playerId}
                     bid={b}
-                    budget={budgetAfter + b.amount} // budget si on retire ce joueur
                     onAmountChange={updateAmount}
                     onRemove={removeBid}
                   />
@@ -960,6 +947,11 @@ export default function EncheresPage() {
                   <span className="text-[12px]">🚫</span>
                   <span className="text-[11px] text-rouge font-semibold">Soumission bloquée — corrigez votre mise</span>
                 </>
+              ) : hasEmptyAmount ? (
+                <>
+                  <span className="w-2 h-2 rounded-full bg-rouge" />
+                  <span className="text-[11px] text-rouge font-semibold">Indiquez une mise d&apos;au moins 1 pt pour chaque joueur</span>
+                </>
               ) : totalFilled !== 13 ? (
                 // Décision 2026-08-12 : la soumission incomplète est bloquée
                 // (plus de "soumission autorisée" en ambre pour <13). L'avancement
@@ -985,7 +977,7 @@ export default function EncheresPage() {
                 Décision 2026-08-12 : bloqué tant que l'effectif n'est pas exactement à 13. */}
             <button
               onClick={submitBids}
-              disabled={submitting || hasBlocking || totalFilled !== 13}
+              disabled={submitting || hasBlocking || hasEmptyAmount || totalFilled !== 13}
               title={hasBlocking ? blockingErrors.join(" ") : undefined}
               className="w-full flex items-center justify-center gap-2 px-4 py-3.5 bg-gold text-night font-bold text-[14.5px] rounded-xl hover:bg-gold/90 disabled:opacity-50 disabled:cursor-not-allowed transition-opacity"
             >
